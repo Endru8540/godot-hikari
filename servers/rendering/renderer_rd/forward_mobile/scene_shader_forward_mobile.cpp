@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -579,6 +580,10 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 
 	// Store whether the shader will prefer using the FP16 variant.
 	use_fp16 = RD::get_singleton()->has_feature(RD::SUPPORTS_HALF_FLOAT);
+	if (OS::get_singleton()->get_environment("HIKARI_DEBUG_NO_FP16") == "1") {
+		// Testing aid: software Vulkan (lavapipe) miscompiles some FP16 shaders, so tests can turn FP16 off.
+		use_fp16 = false;
+	}
 
 	emulate_point_size = !RD::get_singleton()->has_feature(RD::SUPPORTS_POINT_SIZE);
 

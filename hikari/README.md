@@ -59,3 +59,18 @@ cd ../streaming
 godot --headless --path . --import
 godot --path . --rendering-method hikari --verbose --script stream_test.gd -- /tmp/stream 1
 ```
+
+## Hikari Toon (`hikari/toon/`)
+
+Anime shaders and the `HikariToonRig` node for VRoid/VRM characters. They run on stock Godot 4.5+ as well.
+
+- Cel ramp with a shadow tint, with ambient light flattened through `BENT_NORMAL_MAP`.
+- Face shaded with sphere normals, plus an optional Genshin-style SDF shadow map.
+- Kajiya-Kay hair highlights.
+- Rim light.
+- Outlines with a constant pixel width, as an inverted hull.
+- Eyes and brows drawn through the hair, using the stencil buffer.
+
+Alpha cut-out is a compile-time variant (`hikari_toon_cutout`), so opaque surfaces keep early-Z on tile-based GPUs.
+
+Testing note: lavapipe miscompiles some FP16 shaders in the Mobile and Hikari renderers, which shows up as missing direct light. Run tests with `HIKARI_DEBUG_NO_FP16=1`.
