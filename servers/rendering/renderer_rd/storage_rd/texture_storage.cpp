@@ -5513,3 +5513,116 @@ void TextureStorage::texture_2d_attach_streaming_state(RID p_texture, RID p_stre
 	ERR_FAIL_NULL_MSG(tex, "Invalid texture RID.");
 	tex->streaming_state = p_streaming_state;
 }
+
+/* Hikari: GPU-side texture streaming steps. */
+
+bool TextureStorage::texture_2d_supports_streaming_step(RID p_base_texture) const {
+	const Texture *base = texture_owner.get_or_null(p_base_texture);
+	if (base == nullptr || base->type != TYPE_2D || base->is_proxy || base->is_render_target || base->rd_texture.is_null()) {
+		return false;
+	}
+	// The new levels arrive in the file's format. Formats that the GPU needs converted (decompressed or padded)
+	// cannot be converted for a partial chain, so those textures keep the full reload path. Swizzles live in the
+	// texture view, not in the data, so they are carried over unchanged.
+	return base->format == base->validated_format;
+}
+
+void TextureStorage::texture_2d_streaming_step_initialize(RID p_texture, RID p_base_texture, int p_width, int p_height, int p_top_mipmap_count, const Vector<uint8_t> &p_top_data, int p_base_first_mipmap) {
+	Texture *base = texture_owner.get_or_null(p_base_texture);
+	ERR_FAIL_NULL(base);
+
+	auto fail_with_placeholder = [&]() {
+		// The RID was handed out already, so it must be initialized. The caller replaces the texture
+		// with this one, so a placeholder keeps rendering valid instead of crashing.
+		texture_2d_placeholder_initialize(p_texture);
+	};
+
+	const int base_mipmap_count = base->mipmaps - p_base_first_mipmap;
+	if (p_top_mipmap_count < 0 || p_base_first_mipmap < 0 || base_mipmap_count < 1) {
+		ERR_PRINT("Invalid texture streaming step.");
+		fail_with_placeholder();
+		return;
+	}
+
+	Texture texture = *base;
+	texture.rd_texture = RID();
+	texture.rd_texture_srgb = RID();
+	texture.cached_rd_slices.clear();
+	texture.image_cache_2d.unref();
+	texture.proxies.clear();
+	texture.lightmap_users.clear();
+	texture.canvas_texture = nullptr;
+	texture.streaming_state = RID();
+	texture.mipmaps = p_top_mipmap_count + base_mipmap_count;
+	if (p_top_mipmap_count > 0) {
+		texture.width = p_width;
+		texture.height = p_height;
+	} else {
+		texture.width = MAX(1, base->width >> p_base_first_mipmap);
+		texture.height = MAX(1, base->height >> p_base_first_mipmap);
+	}
+	texture.width_2d = texture.width;
+	texture.height_2d = texture.height;
+
+	RD::TextureFormat rd_format;
+	rd_format.format = texture.rd_format;
+	rd_format.width = texture.width;
+	rd_format.height = texture.height;
+	rd_format.depth = 1;
+	rd_format.array_layers = 1;
+	rd_format.mipmaps = texture.mipmaps;
+	rd_format.texture_type = texture.rd_type;
+	rd_format.samples = RD::TEXTURE_SAMPLES_1;
+	rd_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	if (texture.rd_format_srgb != RD::DATA_FORMAT_MAX) {
+		rd_format.shareable_formats.push_back(texture.rd_format);
+		rd_format.shareable_formats.push_back(texture.rd_format_srgb);
+	}
+
+	RD::TextureView rd_view = texture.rd_view;
+	rd_view.format_override = RD::DATA_FORMAT_MAX;
+	texture.rd_texture = RD::get_singleton()->texture_create(rd_format, rd_view);
+	if (texture.rd_texture.is_null()) {
+		ERR_PRINT("Failed to create the texture for a streaming step.");
+		fail_with_placeholder();
+		return;
+	}
+
+	// New detail levels come from disk.
+	if (p_top_mipmap_count > 0) {
+		Error err = RD::get_singleton()->texture_update_mipmaps(texture.rd_texture, 0, 0, p_top_mipmap_count, p_top_data);
+		if (err != OK) {
+			RD::get_singleton()->free_rid(texture.rd_texture);
+			ERR_PRINT("Failed to upload the new mipmaps of a streaming step.");
+			fail_with_placeholder();
+			return;
+		}
+	}
+
+	// Levels that are already resident are copied on the GPU.
+	for (int i = 0; i < base_mipmap_count; i++) {
+		const int src_level = p_base_first_mipmap + i;
+		const int dst_level = p_top_mipmap_count + i;
+		const Vector3 size(MAX(1, base->width >> src_level), MAX(1, base->height >> src_level), 1);
+		Error err = RD::get_singleton()->texture_copy(base->rd_texture, texture.rd_texture, Vector3(), Vector3(), size, src_level, dst_level, 0, 0);
+		if (err != OK) {
+			RD::get_singleton()->free_rid(texture.rd_texture);
+			ERR_PRINT("Failed to copy resident mipmaps for a streaming step.");
+			fail_with_placeholder();
+			return;
+		}
+	}
+
+	if (texture.rd_format_srgb != RD::DATA_FORMAT_MAX) {
+		rd_view.format_override = texture.rd_format_srgb;
+		texture.rd_texture_srgb = RD::get_singleton()->texture_create_shared(rd_view, texture.rd_texture);
+		if (texture.rd_texture_srgb.is_null()) {
+			RD::get_singleton()->free_rid(texture.rd_texture);
+			ERR_PRINT("Failed to create the sRGB view of a streaming step.");
+			fail_with_placeholder();
+			return;
+		}
+	}
+
+	texture_owner.initialize_rid(p_texture, texture);
+}

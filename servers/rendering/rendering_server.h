@@ -151,6 +151,9 @@ public:
 	virtual void texture_debug_usage(List<RenderingServerTypes::TextureInfo> *r_info) = 0;
 
 	virtual void texture_2d_attach_streaming_state(RID p_texture, RID p_streaming_state) = 0;
+	// Hikari: see RendererTextureStorage::texture_2d_streaming_step_initialize(). Returns an invalid RID when the
+	// renderer cannot do it, in which case the caller falls back to creating the texture from an Image.
+	virtual RID texture_2d_create_streaming_step(RID p_base_texture, int p_width, int p_height, int p_top_mipmap_count, const Vector<uint8_t> &p_top_data, int p_base_first_mipmap) { return RID(); }
 
 	Array _texture_debug_usage_bind();
 

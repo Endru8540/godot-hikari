@@ -92,6 +92,23 @@ void StreamedTexture2D::texture_reload(uint8_t p_mip_level) {
 
 	_current_mip.store((uint8_t)new_mip); // Atomic store
 
+	// Hikari: build the new chain on the GPU when the renderer supports it. Resident levels are copied on the GPU,
+	// and only levels that are not resident yet are read from disk. Dropping detail needs no disk access at all.
+	RID new_texture = _create_streaming_step(current_mip, new_mip);
+	if (new_texture.is_valid()) {
+		RenderingServer::get_singleton()->texture_set_path(new_texture, path_to_file);
+		RS::get_singleton()->texture_replace_compatible(texture, new_texture);
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+		if (use_streaming && streaming_state.is_valid()) {
+			RS::get_singleton()->texture_2d_attach_streaming_state(texture, streaming_state);
+		}
+#endif
+		if (verbose_logging) {
+			print_verbose(vformat("Streamed texture %s stepped from mip %d to %d on the GPU in %d ms", path_to_file, current_mip, new_mip, OS::get_singleton()->get_ticks_msec() - start_time));
+		}
+		return;
+	}
+
 	// Recreate the texture at the new mip level.
 	StreamedTexture2DLoadData load_data;
 	load_data.image.instantiate();
@@ -102,7 +119,7 @@ void StreamedTexture2D::texture_reload(uint8_t p_mip_level) {
 		return;
 	}
 
-	RID new_texture = RS::get_singleton()->texture_2d_create(load_data.image);
+	new_texture = RS::get_singleton()->texture_2d_create(load_data.image);
 	if (new_texture.is_null()) {
 		ERR_PRINT(vformat("Failed to create new texture for %s. Falling back to full reload.", path_to_file));
 		_load_internal(path_to_file, false);
@@ -123,6 +140,33 @@ void StreamedTexture2D::texture_reload(uint8_t p_mip_level) {
 		const uint64_t end_time = OS::get_singleton()->get_ticks_msec();
 		print_verbose(vformat("Streamed texture %s reloaded (%dx%d) in %d ms (start=%d, end=%d)", path_to_file, w, h, end_time - start_time, start_time, end_time));
 	}
+}
+
+RID StreamedTexture2D::_create_streaming_step(uint32_t p_current_mip, uint32_t p_new_mip) {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/hikari/memory/gpu_texture_streaming")) {
+		return RID();
+	}
+	if (p_new_mip > p_current_mip) {
+		// Less detail: the new chain is a tail of the resident one.
+		return RS::get_singleton()->texture_2d_create_streaming_step(texture, 0, 0, 0, Vector<uint8_t>(), int(p_new_mip - p_current_mip));
+	}
+
+	// More detail: read only the levels [p_new_mip, p_current_mip) from disk.
+	StreamedTextureFileHeader header;
+	Ref<FileAccess> f;
+	if (_parse_header(path_to_file, header, f) != OK) {
+		return RID();
+	}
+	if (p_current_mip > header.num_mipmaps || header.width == 0 || header.height == 0) {
+		return RID();
+	}
+	Vector<uint8_t> data;
+	if (_load_mips_from_file(f, header, p_new_mip, p_current_mip - p_new_mip, data) != OK) {
+		return RID();
+	}
+	const int width = MAX(1u, header.width >> p_new_mip);
+	const int height = MAX(1u, header.height >> p_new_mip);
+	return RS::get_singleton()->texture_2d_create_streaming_step(texture, width, height, int(p_current_mip - p_new_mip), data, 0);
 }
 
 Error StreamedTexture2D::_parse_header(const String &p_path, StreamedTextureFileHeader &r_header, Ref<FileAccess> &r_file) {

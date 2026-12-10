@@ -2314,6 +2314,18 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
+	Texture *texture = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL_V(texture, ERR_INVALID_PARAMETER);
+	if (texture->owner != RID()) {
+		texture = texture_owner.get_or_null(texture->owner);
+		ERR_FAIL_NULL_V(texture, ERR_BUG); // This is a bug.
+	}
+	return texture_update_mipmaps(p_texture, p_layer, 0, texture->mipmaps, p_data);
+}
+
+Error RenderingDevice::texture_update_mipmaps(RID p_texture, uint32_t p_layer, uint32_t p_first_mipmap, uint32_t p_mipmap_count, const Vector<uint8_t> &p_data) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
 	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a draw list.");
 	ERR_FAIL_COND_V_MSG(compute_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a compute list.");
 	ERR_FAIL_COND_V_MSG(raytracing_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a raytracing list.");
@@ -2335,9 +2347,13 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
 	uint32_t layer_count = _texture_layer_count(texture);
 	ERR_FAIL_COND_V(p_layer >= layer_count, ERR_INVALID_PARAMETER);
 
+	ERR_FAIL_COND_V(p_mipmap_count == 0, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V(p_first_mipmap + p_mipmap_count > texture->mipmaps, ERR_INVALID_PARAMETER);
+
 	uint32_t width, height;
-	uint32_t tight_mip_size = get_image_format_required_size(texture->format, texture->width, texture->height, texture->depth, texture->mipmaps, &width, &height);
-	uint32_t required_size = tight_mip_size;
+	const uint32_t skipped_size = p_first_mipmap > 0 ? get_image_format_required_size(texture->format, texture->width, texture->height, texture->depth, p_first_mipmap, &width, &height) : 0;
+	uint32_t tight_mip_size = get_image_format_required_size(texture->format, texture->width, texture->height, texture->depth, p_first_mipmap + p_mipmap_count, &width, &height);
+	uint32_t required_size = tight_mip_size - skipped_size;
 	uint32_t required_align = _texture_alignment(texture);
 
 	ERR_FAIL_COND_V_MSG(required_size != (uint32_t)p_data.size(), ERR_INVALID_PARAMETER,
@@ -2364,16 +2380,17 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
 	// Indicate the texture will get modified for the shared texture fallback.
 	_texture_update_shared_fallback(p_texture, texture, true);
 
-	uint32_t mipmap_offset = 0;
+	// Offsets are measured in the full-chain layout; the data starts at the first updated level.
+	uint32_t mipmap_offset = skipped_size;
 
-	uint32_t logic_width = texture->width;
-	uint32_t logic_height = texture->height;
+	uint32_t logic_width = MAX(1u, texture->width >> p_first_mipmap);
+	uint32_t logic_height = MAX(1u, texture->height >> p_first_mipmap);
 
-	for (uint32_t mm_i = 0; mm_i < texture->mipmaps; mm_i++) {
+	for (uint32_t mm_i = p_first_mipmap; mm_i < p_first_mipmap + p_mipmap_count; mm_i++) {
 		uint32_t depth = 0;
 		uint32_t image_total = get_image_format_required_size(texture->format, texture->width, texture->height, texture->depth, mm_i + 1, &width, &height, &depth);
 
-		const uint8_t *read_ptr_mipmap = read_ptr + mipmap_offset;
+		const uint8_t *read_ptr_mipmap = read_ptr + (mipmap_offset - skipped_size);
 		tight_mip_size = image_total - mipmap_offset;
 
 		for (uint32_t z = 0; z < depth; z++) {
@@ -8643,7 +8660,9 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	if (is_main_instance) {
 		// Only the singleton instance with a display should print this information.
 		String rendering_method;
-		if (OS::get_singleton()->get_current_rendering_method() == "mobile") {
+		if (OS::get_singleton()->get_current_rendering_method() == "hikari") {
+			rendering_method = "Hikari (Forward Mobile)";
+		} else if (OS::get_singleton()->get_current_rendering_method() == "mobile") {
 			rendering_method = "Forward Mobile";
 		} else {
 			rendering_method = "Forward+";

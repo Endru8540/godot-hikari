@@ -215,4 +215,11 @@ public:
 
 	// Texture Streaming
 	virtual void texture_2d_attach_streaming_state(RID p_texture, RID p_streaming_state) = 0;
+
+	// Hikari: build a streamed texture's next mip chain on the GPU. The new texture holds p_top_mipmap_count new levels
+	// (p_top_data, top level of p_width x p_height, tightly packed in the base texture's format) followed by the levels
+	// of p_base_texture starting at p_base_first_mipmap, which are copied on the GPU instead of being read from disk
+	// and uploaded again. p_top_mipmap_count == 0 drops detail without any upload.
+	virtual bool texture_2d_supports_streaming_step(RID p_base_texture) const { return false; }
+	virtual void texture_2d_streaming_step_initialize(RID p_texture, RID p_base_texture, int p_width, int p_height, int p_top_mipmap_count, const Vector<uint8_t> &p_top_data, int p_base_first_mipmap) {}
 };

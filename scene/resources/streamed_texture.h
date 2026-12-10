@@ -99,6 +99,7 @@ class StreamedTexture2D : public Texture2D {
 
 	void update_texture();
 	void texture_reload(uint8_t p_mip_level);
+	RID _create_streaming_step(uint32_t p_current_mip, uint32_t p_new_mip); // Hikari: GPU-side mip step, invalid RID if unsupported.
 	std::atomic<uint8_t> _current_mip = 0; // Atomic for thread-safe access from I/O thread
 	bool use_streaming = false;
 

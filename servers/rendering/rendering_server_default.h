@@ -270,6 +270,20 @@ public:
 
 	FUNC2(texture_2d_attach_streaming_state, RID, RID);
 
+	virtual RID texture_2d_create_streaming_step(RID p_base_texture, int p_width, int p_height, int p_top_mipmap_count, const Vector<uint8_t> &p_top_data, int p_base_first_mipmap) override {
+		if (!RSG::texture_storage->texture_2d_supports_streaming_step(p_base_texture)) {
+			return RID();
+		}
+		RID ret = RSG::texture_storage->texture_allocate();
+		// GPU copies must be recorded on the render thread, so unlike texture creation this is never done asynchronously.
+		if (Thread::get_caller_id() == server_thread) {
+			RSG::texture_storage->texture_2d_streaming_step_initialize(ret, p_base_texture, p_width, p_height, p_top_mipmap_count, p_top_data, p_base_first_mipmap);
+		} else {
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_streaming_step_initialize, ret, p_base_texture, p_width, p_height, p_top_mipmap_count, p_top_data, p_base_first_mipmap);
+		}
+		return ret;
+	}
+
 	/* SHADER API */
 
 #undef ServerName

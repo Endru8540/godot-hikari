@@ -944,6 +944,8 @@ public:
 	static RSE::ViewportMSAA render_target_get_nearest_supported_msaa(RSE::ViewportMSAA p_msaa, bool p_use_hdr);
 
 	virtual void texture_2d_attach_streaming_state(RID p_texture, RID p_streaming_state) override;
+	virtual bool texture_2d_supports_streaming_step(RID p_base_texture) const override;
+	virtual void texture_2d_streaming_step_initialize(RID p_texture, RID p_base_texture, int p_width, int p_height, int p_top_mipmap_count, const Vector<uint8_t> &p_top_data, int p_base_first_mipmap) override;
 };
 
 } // namespace RendererRD
