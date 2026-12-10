@@ -19,6 +19,9 @@ const SHADER_DIR := "res://hikari_toon/"
 @export var outlines := true
 @export var outline_width_pixels := 1.6
 @export var see_through_eyes := true
+## For VRM materials with MToon parameters (VRM add-on): use their shade colour, rim colour and outline colour
+## instead of the Hikari defaults.
+@export var use_mtoon_parameters := true
 ## Put the character's meshes on Hikari's character shadow layer (project setting
 ## rendering/hikari/shadows/character_shadow_layer), so it gets its own sharp sun shadow. Does nothing when the
 ## setting is 0 or missing (stock Godot).
@@ -104,41 +107,51 @@ static func _classify(material_name: String) -> String:
 
 
 func _convert_material(source: Material, kind: String) -> Material:
-	var key := "%d:%s:%s:%s:%s" % [source.get_instance_id(), kind, outlines, see_through_eyes, outline_width_pixels]
+	var key := "%d:%s:%s:%s:%s:%s" % [source.get_instance_id(), kind, outlines, see_through_eyes, outline_width_pixels, use_mtoon_parameters]
 	if _converted.has(key):
 		return _converted[key]
-	var standard := source as BaseMaterial3D
-	if standard == null or kind.is_empty():
+	var info := _read_source(source)
+	if info.is_empty() or kind.is_empty():
 		_converted[key] = null
 		return null
 
-	var albedo_texture := standard.albedo_texture
-	var cutout := standard.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH]
-	var blended := standard.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
-	var double_sided := standard.cull_mode == BaseMaterial3D.CULL_DISABLED
+	var albedo_texture: Texture2D = info["albedo_texture"]
+	var albedo_color: Color = info["albedo_color"]
+	var cutout: bool = info["cutout"]
+	var blended: bool = info["blended"]
+	var double_sided: bool = info["double_sided"]
+	var mtoon: Dictionary = info["mtoon"] if use_mtoon_parameters else {}
 	var result: Material
 
 	match kind:
 		"face":
-			result = _make("hikari_toon_face", albedo_texture, standard.albedo_color)
+			result = _make("hikari_toon_face", albedo_texture, albedo_color)
 		"hair":
 			# Blended hair sorts badly and costs overdraw: hair is always drawn as a cut-out.
-			result = _make("hikari_toon_hair", albedo_texture, standard.albedo_color)
+			result = _make("hikari_toon_hair", albedo_texture, albedo_color)
 		"surface":
 			var shader := "hikari_toon_cutout" if (cutout or blended) else ("hikari_toon_double_sided" if double_sided else "hikari_toon")
-			result = _make(shader, albedo_texture, standard.albedo_color)
-			if standard.emission_enabled:
-				result.set_shader_parameter(&"emission_texture", standard.emission_texture)
-				result.set_shader_parameter(&"emission_color", standard.emission * standard.emission_energy_multiplier)
+			result = _make(shader, albedo_texture, albedo_color)
+			if info["emission_texture"] != null or info["emission_color"] != Color.BLACK:
+				result.set_shader_parameter(&"emission_texture", info["emission_texture"])
+				result.set_shader_parameter(&"emission_color", info["emission_color"])
 		"eye", "eye_see_through":
 			# Eyes keep their unlit look; the see-through pass draws them over hair.
-			var eye := standard.duplicate() as BaseMaterial3D
+			var eye: BaseMaterial3D
+			if source is BaseMaterial3D:
+				eye = source.duplicate() as BaseMaterial3D
+			else:
+				eye = StandardMaterial3D.new()
+				eye.albedo_texture = albedo_texture
+				eye.albedo_color = albedo_color
+				if cutout or blended:
+					eye.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if cutout else BaseMaterial3D.TRANSPARENCY_ALPHA
 			eye.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			if see_through_eyes and kind == "eye_see_through":
 				var pass_material := ShaderMaterial.new()
 				pass_material.shader = _shader("hikari_see_through")
 				pass_material.set_shader_parameter(&"albedo_texture", albedo_texture)
-				pass_material.set_shader_parameter(&"albedo_color", standard.albedo_color)
+				pass_material.set_shader_parameter(&"albedo_color", albedo_color)
 				pass_material.render_priority = 10
 				eye.next_pass = pass_material
 			result = eye
@@ -149,11 +162,83 @@ func _convert_material(source: Material, kind: String) -> Material:
 		outline.shader = _shader("hikari_outline_cutout" if outline_cutout else "hikari_outline")
 		outline.set_shader_parameter(&"albedo_texture", albedo_texture)
 		outline.set_shader_parameter(&"width_pixels", outline_width_pixels * (0.6 if kind == "face" else 1.0))
+		if mtoon.has("outline_color"):
+			outline.set_shader_parameter(&"outline_color", mtoon["outline_color"])
 		result.next_pass = outline
+
+	if result is ShaderMaterial and kind in ["face", "hair", "surface"]:
+		_apply_mtoon(result as ShaderMaterial, mtoon, albedo_color)
+	if cutout and result is ShaderMaterial and info.has("alpha_scissor"):
+		(result as ShaderMaterial).set_shader_parameter(&"alpha_scissor", info["alpha_scissor"])
 
 	result.resource_name = "Hikari " + source.resource_name
 	_converted[key] = result
 	return result
+
+
+# What the conversion needs from the imported material: a BaseMaterial3D (glTF import of VRoid), or a
+# ShaderMaterial with MToon parameters (VRM add-on). Empty for anything else.
+static func _read_source(p_source: Material) -> Dictionary:
+	if p_source is BaseMaterial3D:
+		var standard := p_source as BaseMaterial3D
+		return {
+			"albedo_texture": standard.albedo_texture,
+			"albedo_color": standard.albedo_color,
+			"cutout": standard.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH],
+			"blended": standard.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,
+			"double_sided": standard.cull_mode == BaseMaterial3D.CULL_DISABLED,
+			"alpha_scissor": standard.alpha_scissor_threshold,
+			"emission_texture": standard.emission_texture if standard.emission_enabled else null,
+			"emission_color": standard.emission * standard.emission_energy_multiplier if standard.emission_enabled else Color.BLACK,
+			"mtoon": {},
+		}
+	var shader_material := p_source as ShaderMaterial
+	if shader_material == null or shader_material.get_shader_parameter(&"_ShadeColor") == null:
+		return {}
+	# MToon (VRM 0.x names, as in the godot-vrm add-on). _BlendMode: 0 opaque, 1 cut-out, 2+ transparent.
+	# _CullMode: 0 off, 1 front, 2 back.
+	var blend_mode := int(_param(shader_material, &"_BlendMode", 0))
+	var mtoon := {"shade_color": _param(shader_material, &"_ShadeColor", Color(0.97, 0.81, 0.86))}
+	var rim: Variant = shader_material.get_shader_parameter(&"_RimColor")
+	if rim != null:
+		mtoon["rim_color"] = rim
+	var outline: Variant = shader_material.get_shader_parameter(&"_OutlineColor")
+	if outline != null:
+		mtoon["outline_color"] = outline
+	return {
+		"albedo_texture": _param(shader_material, &"_MainTex", null),
+		"albedo_color": _param(shader_material, &"_Color", Color.WHITE),
+		"cutout": blend_mode == 1,
+		"blended": blend_mode >= 2,
+		"double_sided": int(_param(shader_material, &"_CullMode", 2)) == 0,
+		"alpha_scissor": float(_param(shader_material, &"_Cutoff", 0.5)),
+		"emission_texture": _param(shader_material, &"_EmissionMap", null),
+		"emission_color": _param(shader_material, &"_EmissionColor", Color.BLACK),
+		"mtoon": mtoon,
+	}
+
+
+static func _param(p_material: ShaderMaterial, p_name: StringName, p_default: Variant) -> Variant:
+	var value: Variant = p_material.get_shader_parameter(p_name)
+	return p_default if value == null else value
+
+
+# MToon gives the shadow colour directly (shade colour x texture); Hikari multiplies the lit albedo by a tint,
+# so the tint is the shade colour divided by the lit colour. A black MToon rim means "no rim".
+static func _apply_mtoon(p_material: ShaderMaterial, p_mtoon: Dictionary, p_albedo_color: Color) -> void:
+	if p_mtoon.has("shade_color"):
+		var shade: Color = p_mtoon["shade_color"]
+		var tint := Vector3(
+				shade.r / maxf(p_albedo_color.r, 0.01),
+				shade.g / maxf(p_albedo_color.g, 0.01),
+				shade.b / maxf(p_albedo_color.b, 0.01))
+		p_material.set_shader_parameter(&"shadow_tint", Color(minf(tint.x, 1.0), minf(tint.y, 1.0), minf(tint.z, 1.0)))
+	if p_mtoon.has("rim_color"):
+		var rim: Color = p_mtoon["rim_color"]
+		var strength := maxf(rim.r, maxf(rim.g, rim.b))
+		p_material.set_shader_parameter(&"rim_strength", strength)
+		if strength > 0.0:
+			p_material.set_shader_parameter(&"rim_color", Color(rim.r / strength, rim.g / strength, rim.b / strength))
 
 
 func _make(shader_name: String, albedo_texture: Texture2D, albedo_color: Color) -> ShaderMaterial:
