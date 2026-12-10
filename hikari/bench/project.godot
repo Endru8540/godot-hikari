@@ -1,0 +1,30 @@
+; Engine configuration file.
+; Hikari benchmark. Runs unchanged on stock Godot 4.8 and on the Hikari fork.
+
+config_version=5
+
+[application]
+
+config/name="Hikari Bench"
+config/description="Rendering benchmark for anime-style scenes: characters, many lights, shadows, many objects."
+run/main_scene="res://main.tscn"
+config/icon="res://models/avatar_d_Thumbnail.png"
+config/features=PackedStringArray("4.8", "Mobile")
+
+[display]
+
+window/frame_pacing/android/enable_frame_pacing=false
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/vsync/vsync_mode=0
+window/handheld/orientation=4
+
+[rendering]
+
+hikari/shadows/character_shadow_layer=2
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=0

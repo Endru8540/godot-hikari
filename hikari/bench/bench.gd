@@ -1,0 +1,517 @@
+extends Node3D
+## Hikari Bench: a rendering benchmark for anime-style scenes.
+##
+## Stages are cumulative, like a game scene that gets busier: characters, then many lights, then shadows,
+## then thousands of objects, then 4x MSAA, then the 0.67 render scale with FSR that mobile games use.
+## Each stage runs WARMUP_SEC to settle (pipelines compile, streaming settles) and is then measured for
+## MEASURE_SEC with V-Sync off and no FPS cap.
+## Only stock Godot APIs are used, so the same project runs on stock Godot 4.8 and on the Hikari fork.
+## Score = 10 x geometric mean of 1000 / frame cost, where the cost is the busier of GPU time and CPU time
+## (rendering + scripts): V-Sync and display limits cannot hide differences. Higher is better.
+
+const WARMUP_SEC := 3.0
+const MEASURE_SEC := 10.0
+const CHARACTER_COUNT := 8
+## Anime (toon) shading with outlines; set to false to compare with the imported unlit materials.
+const TOON_SHADING := true
+const LIGHT_COUNT := 192
+const SHADOW_LIGHT_COUNT := 8
+const OBJECT_COUNT := 4000
+const SEED := 20261210
+
+const STAGES := [
+	{"id": "characters", "title": "1. Персонажи: 8 моделей VRoid, аниме-шейдинг, лица и кости"},
+	{"id": "lights", "title": "2. + 192 точечных и прожекторных источника"},
+	{"id": "shadows", "title": "3. + тени: солнце (4 каскада) и 8 источников"},
+	{"id": "objects", "title": "4. + 4000 объектов"},
+	{"id": "msaa", "title": "5. + MSAA 4x"},
+	{"id": "upscale", "title": "6. Как в мобильных играх: 3D в 0.67 разрешения + FSR"},
+]
+
+var warmup_sec := WARMUP_SEC
+var measure_sec := MEASURE_SEC
+var stage_index := -1
+var stage_time := 0.0
+var total_time := 0.0
+var samples := {}
+# GPU time per render pass (from the engine's timestamps, only with --gpu-profile on the command line): name -> ns.
+var gpu_passes := {}
+var gpu_pass_frames := 0
+var last_timestamp_frame := -1
+var results: Array[Dictionary] = []
+var finished := false
+
+var camera: Camera3D
+var sun: DirectionalLight3D
+var characters: Array[Node3D] = []
+var face_meshes: Array[MeshInstance3D] = []
+var skeleton_bones: Array[Dictionary] = []
+var lights: Array[Light3D] = []
+var objects_root: Node3D
+var hud: Label
+var viewport_rid: RID
+var object_count := OBJECT_COUNT # --objects=N on the command line, for CPU tests.
+var stage_started := false
+var only_stage := 0 # --stage=N: set up stages 1..N at once and measure only stage N.
+
+
+func _ready() -> void:
+	if OS.get_environment("HIKARI_BENCH_QUICK") == "1" or OS.get_cmdline_user_args().has("--quick"):
+		warmup_sec = 1.0
+		measure_sec = 2.0
+	Engine.max_fps = 0
+	_apply_window_args()
+	# Uncapped. Android has no "disabled" present mode, so it asks for mailbox (uncapped, no tearing); the project
+	# also turns off Android frame pacing (Swappy), which would otherwise hold the frame rate to 60, 30, 20 FPS.
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX if OS.get_name() == "Android" else DisplayServer.VSYNC_DISABLED)
+	viewport_rid = get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(viewport_rid, true)
+
+	_build_hud()
+	_build_world()
+	_build_characters()
+	_build_lights()
+	_build_objects()
+	if only_stage > 0:
+		for i in only_stage - 1:
+			_apply_stage(STAGES[i]["id"])
+		stage_index = only_stage - 2 # _next_stage() moves to stage only_stage - 1 (zero-based).
+	_next_stage()
+
+
+# Options after "--" on the command line: --res=1920x1080 (window size), --fullscreen, --objects=N (stage 4),
+# --stage=N (measure only stage N, with everything the stages before it added).
+func _apply_window_args() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--fullscreen":
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+		elif arg.begins_with("--stage="):
+			only_stage = clampi(arg.trim_prefix("--stage=").to_int(), 0, STAGES.size())
+		elif arg.begins_with("--objects="):
+			object_count = maxi(0, arg.trim_prefix("--objects=").to_int())
+		elif arg.begins_with("--res="):
+			var size := arg.trim_prefix("--res=").split("x")
+			if size.size() == 2:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				DisplayServer.window_set_size(Vector2i(size[0].to_int(), size[1].to_int()))
+				get_window().move_to_center()
+
+
+# --- Scene -------------------------------------------------------------------------------------------------
+
+func _build_world() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.32, 0.5, 0.82)
+	sky_material.sky_horizon_color = Color(0.75, 0.82, 0.9)
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.6
+	# The Hikari fork has an anime tonemapper (vivid, hue-preserving); stock Godot falls back to Filmic.
+	if ClassDB.class_has_integer_constant("Environment", "TONE_MAPPER_HIKARI"):
+		env.tonemap_mode = ClassDB.class_get_integer_constant("Environment", "TONE_MAPPER_HIKARI")
+	else:
+		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.glow_enabled = true
+	var world_env := WorldEnvironment.new()
+	world_env.environment = env
+	add_child(world_env)
+
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, -35, 0)
+	sun.light_energy = 1.2
+	sun.shadow_enabled = false
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 60.0
+	add_child(sun)
+
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(160, 160)
+	plane.subdivide_width = 32
+	plane.subdivide_depth = 32
+	ground.mesh = plane
+	var ground_material := StandardMaterial3D.new()
+	ground_material.albedo_color = Color(0.55, 0.6, 0.5)
+	ground_material.roughness = 0.85
+	ground.material_override = ground_material
+	add_child(ground)
+
+	camera = Camera3D.new()
+	camera.fov = 60.0
+	camera.far = 300.0
+	add_child(camera)
+
+
+func _build_characters() -> void:
+	var scene: PackedScene = load("res://models/avatar_d.glb")
+	for i in CHARACTER_COUNT:
+		var character: Node3D = scene.instantiate()
+		var angle := TAU * float(i) / CHARACTER_COUNT
+		character.position = Vector3(cos(angle), 0, sin(angle)) * 3.2
+		character.rotation.y = -angle + PI * 0.5
+		if TOON_SHADING:
+			character.add_child(HikariToonRig.new())
+		_set_character_layer(character)
+		add_child(character)
+		characters.push_back(character)
+		_collect_animated_parts(character)
+
+
+## Characters go on render layer 2 as well. With rendering/hikari/shadows/character_shadow_layer = 2, Hikari gives
+## them their own high-resolution sun shadow; other renderers ignore the setting.
+func _set_character_layer(p_node: Node) -> void:
+	if p_node is VisualInstance3D:
+		(p_node as VisualInstance3D).layers |= 2
+	for child in p_node.get_children():
+		_set_character_layer(child)
+
+
+func _collect_animated_parts(p_node: Node) -> void:
+	if p_node is MeshInstance3D:
+		var mesh_instance := p_node as MeshInstance3D
+		if mesh_instance.mesh and mesh_instance.mesh.get_blend_shape_count() > 0:
+			face_meshes.push_back(mesh_instance)
+	elif p_node is Skeleton3D:
+		var skeleton := p_node as Skeleton3D
+		for bone_name in ["J_Bip_C_Spine", "J_Bip_C_Neck", "J_Bip_C_Head", "J_Bip_L_UpperArm", "J_Bip_R_UpperArm", "J_Bip_L_LowerArm", "J_Bip_R_LowerArm"]:
+			var bone := skeleton.find_bone(bone_name)
+			if bone >= 0:
+				# VRoid models rest in a T-pose: lower the upper arms so the characters stand naturally.
+				var lower := 0.0
+				if bone_name == "J_Bip_L_UpperArm":
+					lower = 1.15
+				elif bone_name == "J_Bip_R_UpperArm":
+					lower = -1.15
+				skeleton_bones.push_back({
+					"skeleton": skeleton,
+					"bone": bone,
+					"rest": skeleton.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(Vector3(0, 0, 1), lower),
+					"phase": float(skeleton_bones.size()) * 0.7,
+				})
+	for child in p_node.get_children():
+		_collect_animated_parts(child)
+
+
+func _build_lights() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED
+	for i in LIGHT_COUNT:
+		var is_spot := (i % 3) == 2
+		var light: Light3D = SpotLight3D.new() if is_spot else OmniLight3D.new()
+		light.light_color = Color.from_hsv(rng.randf(), 0.65, 1.0)
+		light.light_energy = 1.6
+		light.position = Vector3(rng.randf_range(-24, 24), rng.randf_range(0.8, 3.0), rng.randf_range(-24, 24))
+		if is_spot:
+			var spot := light as SpotLight3D
+			spot.spot_range = rng.randf_range(5.0, 9.0)
+			spot.spot_angle = rng.randf_range(25, 55)
+			spot.rotation_degrees = Vector3(-90 + rng.randf_range(-25, 25), rng.randf_range(0, 360), 0)
+		else:
+			(light as OmniLight3D).omni_range = rng.randf_range(3.0, 6.5)
+		light.visible = false
+		add_child(light)
+		lights.push_back(light)
+
+
+func _build_objects() -> void:
+	objects_root = Node3D.new()
+	objects_root.visible = false
+	add_child(objects_root)
+	var meshes: Array[Mesh] = [BoxMesh.new(), SphereMesh.new(), CylinderMesh.new(), PrismMesh.new()]
+	var materials: Array[StandardMaterial3D] = []
+	for i in 8:
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color.from_hsv(float(i) / 8.0, 0.5, 0.85)
+		material.roughness = 0.4 + 0.07 * i
+		materials.push_back(material)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + 1
+	for i in object_count:
+		var instance := MeshInstance3D.new()
+		instance.mesh = meshes[i % meshes.size()]
+		instance.material_override = materials[(i / meshes.size()) % materials.size()]
+		var p := Vector2(rng.randf_range(-70, 70), rng.randf_range(-70, 70))
+		if p.length() < 9.5:
+			p = p.normalized() * 9.5
+		instance.position = Vector3(p.x, 0.5, p.y)
+		instance.rotation.y = rng.randf() * TAU
+		instance.scale = Vector3.ONE * rng.randf_range(0.4, 1.2)
+		objects_root.add_child(instance)
+
+
+# --- Stages ------------------------------------------------------------------------------------------------
+
+func _next_stage() -> void:
+	if stage_started:
+		results.push_back(_summarize(STAGES[stage_index], samples))
+	stage_started = true
+	stage_index += 1
+	stage_time = 0.0
+	samples = {"frame_ms": [], "cpu_ms": [], "gpu_ms": [], "process_ms": [], "draw_calls": [], "objects": [], "primitives": [], "video_mem": [], "texture_mem": [], "buffer_mem": [], "shadow_draw_calls": []}
+	gpu_passes = {}
+	gpu_pass_frames = 0
+	if stage_index >= STAGES.size() or (only_stage > 0 and stage_index >= only_stage):
+		_finish()
+		return
+
+	print("HIKARI_BENCH_STAGE ", STAGES[stage_index]["id"]) # Marks the stage in logs, such as --gpu-profile output.
+	_apply_stage(STAGES[stage_index]["id"])
+
+
+# Turns on what a stage adds; stages build on each other.
+func _apply_stage(p_id: String) -> void:
+	match p_id:
+		"lights":
+			for light in lights:
+				light.visible = true
+		"shadows":
+			sun.shadow_enabled = true
+			var shadowed := 0
+			for light in lights:
+				if light is OmniLight3D and shadowed < SHADOW_LIGHT_COUNT:
+					light.shadow_enabled = true
+					shadowed += 1
+		"objects":
+			objects_root.visible = true
+		"msaa":
+			get_viewport().msaa_3d = Viewport.MSAA_4X
+		"upscale":
+			get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+			get_viewport().scaling_3d_scale = 0.67
+
+
+func _process(p_delta: float) -> void:
+	total_time += p_delta
+	# Script time is measured here: Performance.TIME_PROCESS also includes waiting for the GPU on some platforms
+	# (on Android it was close to the whole frame time), which would count the GPU twice.
+	var script_begin := Time.get_ticks_usec()
+	_animate(total_time)
+	var script_ms := (Time.get_ticks_usec() - script_begin) / 1000.0
+	if finished:
+		return
+
+	stage_time += p_delta
+	if stage_time > warmup_sec:
+		samples["frame_ms"].push_back(p_delta * 1000.0)
+		samples["cpu_ms"].push_back(RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid))
+		samples["gpu_ms"].push_back(RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid))
+		samples["process_ms"].push_back(script_ms)
+		samples["draw_calls"].push_back(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		_sample_gpu_passes()
+		samples["shadow_draw_calls"].push_back(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
+		samples["objects"].push_back(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
+		samples["primitives"].push_back(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		samples["video_mem"].push_back(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED))
+		samples["texture_mem"].push_back(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED))
+		samples["buffer_mem"].push_back(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED))
+
+	var phase := "прогрев" if stage_time <= warmup_sec else "замер"
+	hud.text = "%s\n%s %.0f / %.0f с\nFPS %.0f · кадр %.2f мс · CPU %.2f мс · GPU %.2f мс\nВызовов отрисовки %d · VRAM %.0f МиБ" % [
+		STAGES[stage_index]["title"], phase, stage_time, warmup_sec + measure_sec,
+		Engine.get_frames_per_second(), p_delta * 1000.0,
+		RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid),
+		RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid),
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+	]
+
+	var shot_dir := OS.get_environment("HIKARI_BENCH_SHOTS")
+	if not shot_dir.is_empty() and stage_time - p_delta < warmup_sec and stage_time >= warmup_sec:
+		get_viewport().get_texture().get_image().save_png(shot_dir.path_join("stage_%d_%s.png" % [stage_index + 1, STAGES[stage_index]["id"]]))
+
+	if stage_time >= warmup_sec + measure_sec:
+		_next_stage()
+
+
+func _animate(p_time: float) -> void:
+	# The camera path depends only on time, so every run sees the same views.
+	var angle := p_time * 0.25
+	camera.position = Vector3(cos(angle) * 7.0, 2.1 + sin(p_time * 0.4) * 0.5, sin(angle) * 7.0)
+	camera.look_at(Vector3(0, 0.75, 0))
+
+	for mesh_index in face_meshes.size():
+		var mesh_instance := face_meshes[mesh_index]
+		var count: int = mesh_instance.mesh.get_blend_shape_count()
+		for shape in count:
+			var value: float = 0.5 + 0.5 * sin(p_time * 1.9 + shape * 0.83 + mesh_index * 1.3)
+			mesh_instance.set_blend_shape_value(shape, value * 0.6)
+
+	for entry in skeleton_bones:
+		var swing: float = sin(p_time * 1.6 + float(entry["phase"])) * 0.12
+		var skeleton: Skeleton3D = entry["skeleton"]
+		var rest: Quaternion = entry["rest"]
+		skeleton.set_bone_pose_rotation(int(entry["bone"]), rest * Quaternion(Vector3(0, 0, 1), swing))
+
+
+# --- Results -----------------------------------------------------------------------------------------------
+
+static func _average(p_values: Array) -> float:
+	if p_values.is_empty():
+		return 0.0
+	var sum := 0.0
+	for v in p_values:
+		sum += v
+	return sum / p_values.size()
+
+
+static func _percentile(p_values: Array, p_fraction: float) -> float:
+	if p_values.is_empty():
+		return 0.0
+	var sorted := p_values.duplicate()
+	sorted.sort()
+	return sorted[clampi(int(p_fraction * (sorted.size() - 1)), 0, sorted.size() - 1)]
+
+
+static func _maximum(p_values: Array) -> float:
+	var result := 0.0
+	for v in p_values:
+		result = maxf(result, v)
+	return result
+
+
+# Adds the passes of the last frame whose timestamps the engine captured (it captures them with --gpu-profile).
+func _sample_gpu_passes() -> void:
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null or rd.get_captured_timestamps_count() < 2 or rd.get_captured_timestamps_frame() == last_timestamp_frame:
+		return
+	last_timestamp_frame = rd.get_captured_timestamps_frame()
+	for i in rd.get_captured_timestamps_count() - 1:
+		var pass_name := rd.get_captured_timestamp_name(i)
+		if pass_name.begins_with("<") or pass_name.begins_with(">"):
+			continue # Section markers, not passes.
+		var ns := rd.get_captured_timestamp_gpu_time(i + 1) - rd.get_captured_timestamp_gpu_time(i)
+		gpu_passes[pass_name] = gpu_passes.get(pass_name, 0) + ns
+	gpu_pass_frames += 1
+
+
+# The passes that took the most GPU time in the stage, in ms per frame.
+func _top_gpu_passes(p_count: int) -> Array:
+	var list := []
+	if gpu_pass_frames == 0:
+		return list
+	for pass_name in gpu_passes:
+		list.push_back({"name": pass_name, "ms": gpu_passes[pass_name] / 1000000.0 / gpu_pass_frames})
+	list.sort_custom(func(a, b): return a["ms"] > b["ms"])
+	return list.slice(0, p_count)
+
+
+func _summarize(p_stage: Dictionary, p_samples: Dictionary) -> Dictionary:
+	var frame_avg := _average(p_samples["frame_ms"])
+	var frame_p99 := _percentile(p_samples["frame_ms"], 0.99)
+	return {
+		"id": p_stage["id"],
+		"title": p_stage["title"],
+		"frames": p_samples["frame_ms"].size(),
+		"fps_avg": 1000.0 / frame_avg if frame_avg > 0.0 else 0.0,
+		"fps_1pct_low": 1000.0 / frame_p99 if frame_p99 > 0.0 else 0.0,
+		"frame_ms_avg": frame_avg,
+		# What the frame costs the busier of the two processors: the frame rate the hardware could reach,
+		# independent of V-Sync and of the display's refresh rate.
+		"cost_ms_avg": maxf(_average(p_samples["gpu_ms"]), _average(p_samples["cpu_ms"]) + _average(p_samples["process_ms"])),
+		"frame_ms_p99": frame_p99,
+		"render_cpu_ms_avg": _average(p_samples["cpu_ms"]),
+		"render_gpu_ms_avg": _average(p_samples["gpu_ms"]),
+		"process_ms_avg": _average(p_samples["process_ms"]),
+		"draw_calls_avg": _average(p_samples["draw_calls"]),
+		"shadow_draw_calls_avg": _average(p_samples["shadow_draw_calls"]),
+		"gpu_passes": _top_gpu_passes(12),
+		"objects_avg": _average(p_samples["objects"]),
+		"primitives_avg": _average(p_samples["primitives"]),
+		"video_mem_mib_max": _maximum(p_samples["video_mem"]) / 1048576.0,
+		"texture_mem_mib_max": _maximum(p_samples["texture_mem"]) / 1048576.0,
+		"buffer_mem_mib_max": _maximum(p_samples["buffer_mem"]) / 1048576.0,
+	}
+
+
+func _finish() -> void:
+	finished = true
+	# Main score: from the cost of a frame on the CPU and GPU, so V-Sync or a display limit cannot hide a difference.
+	# The FPS score is what the screen actually showed.
+	var log_cost := 0.0
+	var log_fps := 0.0
+	for r in results:
+		log_cost += log(1000.0 / maxf(r["cost_ms_avg"], 0.001))
+		log_fps += log(maxf(r["fps_avg"], 0.001))
+	var score := int(round(10.0 * exp(log_cost / results.size())))
+	var fps_score := int(round(10.0 * exp(log_fps / results.size())))
+
+	var info := {
+		"engine": Engine.get_version_info()["string"],
+		"engine_hash": str(Engine.get_version_info().get("hash", "")).left(7),
+		"rendering_method": RenderingServer.get_current_rendering_method(),
+		"rendering_driver": RenderingServer.get_current_rendering_driver_name(),
+		"gpu": "%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor()],
+		"os": "%s %s" % [OS.get_name(), OS.get_version()],
+		"device": OS.get_model_name(),
+		"resolution": "%dx%d" % [get_viewport().get_visible_rect().size.x, get_viewport().get_visible_rect().size.y],
+		"score": score,
+		"score_fps": fps_score,
+		"bench_version": 4,
+		"object_count": object_count,
+		"worker_max_threads_setting": ProjectSettings.get_setting("threading/worker_pool/max_threads", -1),
+		"cpu_threads": OS.get_processor_count(),
+		"stages": results,
+		"date": Time.get_datetime_string_from_system(),
+	}
+
+	var lines := PackedStringArray()
+	lines.append("ИТОГ: %d баллов по времени CPU/GPU · %d по FPS на экране   (%s, %s)" % [score, fps_score, info["rendering_method"], info["engine"]])
+	lines.append("%s · %s · %s · сборка %s" % [info["gpu"], info["device"], info["resolution"], info["engine_hash"]])
+	lines.append("")
+	lines.append("Стадия | FPS ср. | 1% low | кадр мс | CPU мс | скрипты мс | GPU мс | вызовов | VRAM МиБ")
+	for r in results:
+		lines.append("%s\n    %.1f | %.1f | %.2f | %.2f | %.2f | %.2f | %.0f | %.0f" % [
+			r["title"], r["fps_avg"], r["fps_1pct_low"], r["frame_ms_avg"], r["render_cpu_ms_avg"], r["process_ms_avg"], r["render_gpu_ms_avg"], r["draw_calls_avg"], r["video_mem_mib_max"]])
+	lines.append("")
+	if not results.is_empty() and not results[0]["gpu_passes"].is_empty():
+		lines.append("")
+		lines.append("GPU по проходам, мс (--gpu-profile):")
+		for r in results:
+			var parts := []
+			for p in r["gpu_passes"].slice(0, 4):
+				parts.push_back("%s %.2f" % [p["name"], p["ms"]])
+			lines.append("%s: %s" % [r["id"], " · ".join(parts)])
+	lines.append("Нажмите или коснитесь экрана, чтобы запустить заново.")
+	hud.text = "\n".join(lines)
+
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
+	var path := "user://hikari_bench_%s_%s.json" % [info["rendering_method"], stamp]
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(info, "\t"))
+	if OS.has_feature("pc") and not OS.has_feature("editor"):
+		# On a PC, also keep a copy next to the executable, where it is easy to find and send.
+		var local_path := OS.get_executable_path().get_base_dir().path_join(path.get_file())
+		var local_file := FileAccess.open(local_path, FileAccess.WRITE)
+		if local_file:
+			local_file.store_string(JSON.stringify(info, "\t"))
+	print("HIKARI_BENCH_RESULT ", JSON.stringify(info))
+	print("HIKARI_BENCH saved to ", ProjectSettings.globalize_path(path))
+	if OS.get_cmdline_user_args().has("--exit"):
+		get_tree().quit()
+
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(12, 12)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0, 0, 0, 0.55)
+	style.set_content_margin_all(10)
+	panel.add_theme_stylebox_override("panel", style)
+	layer.add_child(panel)
+	hud = Label.new()
+	hud.add_theme_font_size_override("font_size", 18)
+	panel.add_child(hud)
+
+
+func _unhandled_input(p_event: InputEvent) -> void:
+	if not finished:
+		return
+	if (p_event is InputEventScreenTouch and p_event.pressed) or (p_event is InputEventMouseButton and p_event.pressed):
+		get_tree().reload_current_scene()
