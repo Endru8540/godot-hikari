@@ -726,6 +726,34 @@ void LightStorage::set_max_lights(const uint32_t p_max_lights) {
 	directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size);
 }
 
+void LightStorage::positional_light_get_bounds(RSE::LightType p_type, uint32_t p_index, Vector3 &r_position, Vector3 &r_direction, float &r_range, float &r_cos_spot_angle) const {
+	const LightData *light_data = nullptr;
+	switch (p_type) {
+		case RSE::LIGHT_OMNI:
+			ERR_FAIL_UNSIGNED_INDEX(p_index, omni_light_count);
+			light_data = &omni_lights[p_index];
+			break;
+		case RSE::LIGHT_SPOT:
+			ERR_FAIL_UNSIGNED_INDEX(p_index, spot_light_count);
+			light_data = &spot_lights[p_index];
+			break;
+		case RSE::LIGHT_AREA:
+			ERR_FAIL_UNSIGNED_INDEX(p_index, area_light_count);
+			light_data = &area_lights[p_index];
+			break;
+		default:
+			ERR_FAIL();
+	}
+	r_position = Vector3(light_data->position[0], light_data->position[1], light_data->position[2]);
+	r_direction = Vector3(light_data->direction[0], light_data->direction[1], light_data->direction[2]);
+	if (p_type == RSE::LIGHT_AREA) {
+		r_range = light_data->inv_spot_attenuation > 0.0f ? 1.0f / light_data->inv_spot_attenuation : 0.0f;
+	} else {
+		r_range = light_data->inv_radius > 0.0f ? 1.0f / light_data->inv_radius : 0.0f;
+	}
+	r_cos_spot_angle = light_data->cos_spot_angle;
+}
+
 void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
 	ForwardIDStorage *forward_id_storage = ForwardIDStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();

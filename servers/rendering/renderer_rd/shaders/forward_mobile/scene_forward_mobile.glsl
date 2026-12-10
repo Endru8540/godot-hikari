@@ -537,26 +537,106 @@ void vertex_shader(in vec3 vertex,
 	hvec4 diffuse_light = hvec4(0.0);
 	hvec4 specular_light = hvec4(0.0);
 
-	uint omni_light_count = sc_omni_lights(8);
-	uvec2 omni_light_indices = instances.data[instance_index].omni_lights;
-	for (uint i = 0; i < omni_light_count; i++) {
-		uint light_index = (i > 3) ? ((omni_light_indices.y >> ((i - 4) * 8)) & 0xFF) : ((omni_light_indices.x >> (i * 8)) & 0xFF);
-		if (i > 0 && light_index == 0xFF) {
-			break;
-		}
+	// Hikari: per-vertex lighting reads the tile of the vertex's projected position.
+	vec4 light_list_clip = projection_matrix * vec4(vertex, 1.0);
+	vec2 light_list_pixel = (light_list_clip.xy / max(light_list_clip.w, 1e-6) * 0.5 + 0.5) * read_viewport_size;
 
-		light_process_omni_vertex(light_index, vertex, view, normal, roughness, diffuse_light.rgb, specular_light.rgb);
+	if (sc_use_hikari_light_bins()) {
+		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
+		uint omni_mask_base;
+		uint omni_item_min;
+		uint omni_item_max;
+		bool omni_found = hikari_light_range(HIKARI_LIGHT_OMNI, light_list_pixel, -vertex.z, omni_mask_base, omni_item_min, omni_item_max);
+		uint omni_word_first = omni_found ? (omni_item_min >> 5u) : 0xFFFFFFFFu;
+		uint omni_word_end = omni_found ? ((omni_item_max >> 5u) + 1u) : 0u;
+#ifdef HIKARI_SUBGROUPS
+		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
+		// subgroup and light data is loaded once per subgroup (as Forward+ does).
+		omni_word_first = subgroupMin(omni_word_first);
+		omni_word_end = subgroupMax(omni_word_end);
+#endif
+		for (uint omni_word = omni_word_first; omni_word < omni_word_end; omni_word++) {
+			bool omni_word_in_range = omni_found && (omni_word << 5u) <= omni_item_max && ((omni_word << 5u) | 31u) >= omni_item_min;
+			uint omni_own_mask = omni_word_in_range ? hikari_light_mask(omni_mask_base, omni_word, omni_item_min, omni_item_max) : 0u;
+#ifdef HIKARI_SUBGROUPS
+			uint omni_mask = subgroupBroadcastFirst(subgroupOr(omni_own_mask));
+#else
+			uint omni_mask = omni_own_mask;
+#endif
+			while (omni_mask != 0u) {
+				uint omni_bit = uint(findLSB(omni_mask));
+				omni_mask &= ~(1u << omni_bit);
+				if (((omni_own_mask >> omni_bit) & 1u) == 0u) {
+					continue; // Only in another fragment's tile or z-bin.
+				}
+				uint light_index = omni_word * 32u + omni_bit;
+				if (!hikari_light_affects_instance(omni_lights.data[light_index].mask, omni_lights.data[light_index].bake_mode, instance_index)) {
+					continue;
+				}
+
+				light_process_omni_vertex(light_index, vertex, view, normal, roughness, diffuse_light.rgb, specular_light.rgb);
+			}
+		}
+	} else {
+		uint omni_light_count = sc_omni_lights(8);
+		uvec2 omni_light_indices = instances.data[instance_index].omni_lights;
+		for (uint i = 0; i < omni_light_count; i++) {
+			uint light_index = (i > 3) ? ((omni_light_indices.y >> ((i - 4) * 8)) & 0xFF) : ((omni_light_indices.x >> (i * 8)) & 0xFF);
+			if (i > 0 && light_index == 0xFF) {
+				break;
+			}
+
+			light_process_omni_vertex(light_index, vertex, view, normal, roughness, diffuse_light.rgb, specular_light.rgb);
+		}
 	}
 
-	uint spot_light_count = sc_spot_lights(8);
-	uvec2 spot_light_indices = instances.data[instance_index].spot_lights;
-	for (uint i = 0; i < spot_light_count; i++) {
-		uint light_index = (i > 3) ? ((spot_light_indices.y >> ((i - 4) * 8)) & 0xFF) : ((spot_light_indices.x >> (i * 8)) & 0xFF);
-		if (i > 0 && light_index == 0xFF) {
-			break;
-		}
+	if (sc_use_hikari_light_bins()) {
+		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
+		uint spot_mask_base;
+		uint spot_item_min;
+		uint spot_item_max;
+		bool spot_found = hikari_light_range(HIKARI_LIGHT_SPOT, light_list_pixel, -vertex.z, spot_mask_base, spot_item_min, spot_item_max);
+		uint spot_word_first = spot_found ? (spot_item_min >> 5u) : 0xFFFFFFFFu;
+		uint spot_word_end = spot_found ? ((spot_item_max >> 5u) + 1u) : 0u;
+#ifdef HIKARI_SUBGROUPS
+		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
+		// subgroup and light data is loaded once per subgroup (as Forward+ does).
+		spot_word_first = subgroupMin(spot_word_first);
+		spot_word_end = subgroupMax(spot_word_end);
+#endif
+		for (uint spot_word = spot_word_first; spot_word < spot_word_end; spot_word++) {
+			bool spot_word_in_range = spot_found && (spot_word << 5u) <= spot_item_max && ((spot_word << 5u) | 31u) >= spot_item_min;
+			uint spot_own_mask = spot_word_in_range ? hikari_light_mask(spot_mask_base, spot_word, spot_item_min, spot_item_max) : 0u;
+#ifdef HIKARI_SUBGROUPS
+			uint spot_mask = subgroupBroadcastFirst(subgroupOr(spot_own_mask));
+#else
+			uint spot_mask = spot_own_mask;
+#endif
+			while (spot_mask != 0u) {
+				uint spot_bit = uint(findLSB(spot_mask));
+				spot_mask &= ~(1u << spot_bit);
+				if (((spot_own_mask >> spot_bit) & 1u) == 0u) {
+					continue; // Only in another fragment's tile or z-bin.
+				}
+				uint light_index = spot_word * 32u + spot_bit;
+				if (!hikari_light_affects_instance(spot_lights.data[light_index].mask, spot_lights.data[light_index].bake_mode, instance_index)) {
+					continue;
+				}
 
-		light_process_spot_vertex(light_index, vertex, view, normal, roughness, diffuse_light.rgb, specular_light.rgb);
+				light_process_spot_vertex(light_index, vertex, view, normal, roughness, diffuse_light.rgb, specular_light.rgb);
+			}
+		}
+	} else {
+		uint spot_light_count = sc_spot_lights(8);
+		uvec2 spot_light_indices = instances.data[instance_index].spot_lights;
+		for (uint i = 0; i < spot_light_count; i++) {
+			uint light_index = (i > 3) ? ((spot_light_indices.y >> ((i - 4) * 8)) & 0xFF) : ((spot_light_indices.x >> (i * 8)) & 0xFF);
+			if (i > 0 && light_index == 0xFF) {
+				break;
+			}
+
+			light_process_spot_vertex(light_index, vertex, view, normal, roughness, diffuse_light.rgb, specular_light.rgb);
+		}
 	}
 
 	uint directional_lights_count = sc_directional_lights(scene_directional_light_count);
@@ -2235,100 +2315,277 @@ void main() {
 	} //directional light
 
 #ifndef USE_VERTEX_LIGHTING
-	uint omni_light_count = sc_omni_lights(8);
-	uvec2 omni_indices = instances.data[draw_call.instance_index].omni_lights;
-	for (uint i = 0; i < omni_light_count; i++) {
-		uint light_index = (i > 3) ? ((omni_indices.y >> ((i - 4) * 8)) & 0xFF) : ((omni_indices.x >> (i * 8)) & 0xFF);
-		if (i > 0 && light_index == 0xFF) {
-			break;
-		}
+	if (sc_use_hikari_light_bins()) {
+		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
+		uint omni_mask_base;
+		uint omni_item_min;
+		uint omni_item_max;
+		bool omni_found = hikari_light_range(HIKARI_LIGHT_OMNI, gl_FragCoord.xy, -vertex.z, omni_mask_base, omni_item_min, omni_item_max);
+		uint omni_word_first = omni_found ? (omni_item_min >> 5u) : 0xFFFFFFFFu;
+		uint omni_word_end = omni_found ? ((omni_item_max >> 5u) + 1u) : 0u;
+#ifdef HIKARI_SUBGROUPS
+		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
+		// subgroup and light data is loaded once per subgroup (as Forward+ does).
+		omni_word_first = subgroupMin(omni_word_first);
+		omni_word_end = subgroupMax(omni_word_end);
+#endif
+		for (uint omni_word = omni_word_first; omni_word < omni_word_end; omni_word++) {
+			bool omni_word_in_range = omni_found && (omni_word << 5u) <= omni_item_max && ((omni_word << 5u) | 31u) >= omni_item_min;
+			uint omni_own_mask = omni_word_in_range ? hikari_light_mask(omni_mask_base, omni_word, omni_item_min, omni_item_max) : 0u;
+#ifdef HIKARI_SUBGROUPS
+			uint omni_mask = subgroupBroadcastFirst(subgroupOr(omni_own_mask));
+#else
+			uint omni_mask = omni_own_mask;
+#endif
+			while (omni_mask != 0u) {
+				uint omni_bit = uint(findLSB(omni_mask));
+				omni_mask &= ~(1u << omni_bit);
+				if (((omni_own_mask >> omni_bit) & 1u) == 0u) {
+					continue; // Only in another fragment's tile or z-bin.
+				}
+				uint light_index = omni_word * 32u + omni_bit;
+				if (!hikari_light_affects_instance(omni_lights.data[light_index].mask, omni_lights.data[light_index].bake_mode, draw_call.instance_index)) {
+					continue;
+				}
 
-		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+				light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
 #ifdef LIGHT_BACKLIGHT_USED
-				backlight,
+						backlight,
 #endif
 /*
 #ifdef LIGHT_TRANSMITTANCE_USED
-				transmittance_color,
-				transmittance_depth,
-				transmittance_boost,
+						transmittance_color,
+						transmittance_depth,
+						transmittance_boost,
 #endif
 */
 #ifdef LIGHT_RIM_USED
-				rim,
-				rim_tint,
+						rim,
+						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
-				binormal, tangent, anisotropy,
+						binormal, tangent, anisotropy,
 #endif
-				diffuse_light, direct_specular_light);
+						diffuse_light, direct_specular_light);
+			}
+		}
+	} else {
+		uint omni_light_count = sc_omni_lights(8);
+		uvec2 omni_indices = instances.data[draw_call.instance_index].omni_lights;
+		for (uint i = 0; i < omni_light_count; i++) {
+			uint light_index = (i > 3) ? ((omni_indices.y >> ((i - 4) * 8)) & 0xFF) : ((omni_indices.x >> (i * 8)) & 0xFF);
+			if (i > 0 && light_index == 0xFF) {
+				break;
+			}
+
+			light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+#ifdef LIGHT_BACKLIGHT_USED
+					backlight,
+#endif
+			/*
+		#ifdef LIGHT_TRANSMITTANCE_USED
+							transmittance_color,
+							transmittance_depth,
+							transmittance_boost,
+		#endif
+			*/
+#ifdef LIGHT_RIM_USED
+					rim,
+					rim_tint,
+#endif
+#ifdef LIGHT_CLEARCOAT_USED
+					clearcoat, clearcoat_roughness, geo_normal,
+#endif // LIGHT_CLEARCOAT_USED
+#ifdef LIGHT_ANISOTROPY_USED
+					binormal, tangent, anisotropy,
+#endif
+					diffuse_light, direct_specular_light);
+		}
 	}
 
-	uint spot_light_count = sc_spot_lights(8);
-	uvec2 spot_indices = instances.data[draw_call.instance_index].spot_lights;
-	for (uint i = 0; i < spot_light_count; i++) {
-		uint light_index = (i > 3) ? ((spot_indices.y >> ((i - 4) * 8)) & 0xFF) : ((spot_indices.x >> (i * 8)) & 0xFF);
-		if (i > 0 && light_index == 0xFF) {
-			break;
-		}
+	if (sc_use_hikari_light_bins()) {
+		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
+		uint spot_mask_base;
+		uint spot_item_min;
+		uint spot_item_max;
+		bool spot_found = hikari_light_range(HIKARI_LIGHT_SPOT, gl_FragCoord.xy, -vertex.z, spot_mask_base, spot_item_min, spot_item_max);
+		uint spot_word_first = spot_found ? (spot_item_min >> 5u) : 0xFFFFFFFFu;
+		uint spot_word_end = spot_found ? ((spot_item_max >> 5u) + 1u) : 0u;
+#ifdef HIKARI_SUBGROUPS
+		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
+		// subgroup and light data is loaded once per subgroup (as Forward+ does).
+		spot_word_first = subgroupMin(spot_word_first);
+		spot_word_end = subgroupMax(spot_word_end);
+#endif
+		for (uint spot_word = spot_word_first; spot_word < spot_word_end; spot_word++) {
+			bool spot_word_in_range = spot_found && (spot_word << 5u) <= spot_item_max && ((spot_word << 5u) | 31u) >= spot_item_min;
+			uint spot_own_mask = spot_word_in_range ? hikari_light_mask(spot_mask_base, spot_word, spot_item_min, spot_item_max) : 0u;
+#ifdef HIKARI_SUBGROUPS
+			uint spot_mask = subgroupBroadcastFirst(subgroupOr(spot_own_mask));
+#else
+			uint spot_mask = spot_own_mask;
+#endif
+			while (spot_mask != 0u) {
+				uint spot_bit = uint(findLSB(spot_mask));
+				spot_mask &= ~(1u << spot_bit);
+				if (((spot_own_mask >> spot_bit) & 1u) == 0u) {
+					continue; // Only in another fragment's tile or z-bin.
+				}
+				uint light_index = spot_word * 32u + spot_bit;
+				if (!hikari_light_affects_instance(spot_lights.data[light_index].mask, spot_lights.data[light_index].bake_mode, draw_call.instance_index)) {
+					continue;
+				}
 
-		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+				light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
 #ifdef LIGHT_BACKLIGHT_USED
-				backlight,
+						backlight,
 #endif
 /*
 #ifdef LIGHT_TRANSMITTANCE_USED
-				transmittance_color,
-				transmittance_depth,
-				transmittance_boost,
+						transmittance_color,
+						transmittance_depth,
+						transmittance_boost,
 #endif
 */
 #ifdef LIGHT_RIM_USED
-				rim,
-				rim_tint,
+						rim,
+						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
-				binormal, tangent, anisotropy,
+						binormal, tangent, anisotropy,
 #endif
-				diffuse_light, direct_specular_light);
+						diffuse_light, direct_specular_light);
+			}
+		}
+	} else {
+		uint spot_light_count = sc_spot_lights(8);
+		uvec2 spot_indices = instances.data[draw_call.instance_index].spot_lights;
+		for (uint i = 0; i < spot_light_count; i++) {
+			uint light_index = (i > 3) ? ((spot_indices.y >> ((i - 4) * 8)) & 0xFF) : ((spot_indices.x >> (i * 8)) & 0xFF);
+			if (i > 0 && light_index == 0xFF) {
+				break;
+			}
+
+			light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+#ifdef LIGHT_BACKLIGHT_USED
+					backlight,
+#endif
+			/*
+		#ifdef LIGHT_TRANSMITTANCE_USED
+							transmittance_color,
+							transmittance_depth,
+							transmittance_boost,
+		#endif
+			*/
+#ifdef LIGHT_RIM_USED
+					rim,
+					rim_tint,
+#endif
+#ifdef LIGHT_CLEARCOAT_USED
+					clearcoat, clearcoat_roughness, geo_normal,
+#endif // LIGHT_CLEARCOAT_USED
+#ifdef LIGHT_ANISOTROPY_USED
+					binormal, tangent, anisotropy,
+#endif
+					diffuse_light, direct_specular_light);
+		}
 	}
 
-	uint area_light_count = sc_area_lights(8);
-	uvec2 area_indices = instances.data[draw_call.instance_index].area_lights;
-	for (uint i = 0; i < area_light_count; i++) {
-		uint light_index = (i > 3) ? ((area_indices.y >> ((i - 4) * 8)) & 0xFF) : ((area_indices.x >> (i * 8)) & 0xFF);
-		if (i > 0 && light_index == 0xFF) {
-			break;
-		}
+	if (sc_use_hikari_light_bins()) {
+		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
+		uint area_mask_base;
+		uint area_item_min;
+		uint area_item_max;
+		bool area_found = hikari_light_range(HIKARI_LIGHT_AREA, gl_FragCoord.xy, -vertex.z, area_mask_base, area_item_min, area_item_max);
+		uint area_word_first = area_found ? (area_item_min >> 5u) : 0xFFFFFFFFu;
+		uint area_word_end = area_found ? ((area_item_max >> 5u) + 1u) : 0u;
+#ifdef HIKARI_SUBGROUPS
+		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
+		// subgroup and light data is loaded once per subgroup (as Forward+ does).
+		area_word_first = subgroupMin(area_word_first);
+		area_word_end = subgroupMax(area_word_end);
+#endif
+		for (uint area_word = area_word_first; area_word < area_word_end; area_word++) {
+			bool area_word_in_range = area_found && (area_word << 5u) <= area_item_max && ((area_word << 5u) | 31u) >= area_item_min;
+			uint area_own_mask = area_word_in_range ? hikari_light_mask(area_mask_base, area_word, area_item_min, area_item_max) : 0u;
+#ifdef HIKARI_SUBGROUPS
+			uint area_mask = subgroupBroadcastFirst(subgroupOr(area_own_mask));
+#else
+			uint area_mask = area_own_mask;
+#endif
+			while (area_mask != 0u) {
+				uint area_bit = uint(findLSB(area_mask));
+				area_mask &= ~(1u << area_bit);
+				if (((area_own_mask >> area_bit) & 1u) == 0u) {
+					continue; // Only in another fragment's tile or z-bin.
+				}
+				uint light_index = area_word * 32u + area_bit;
+				if (!hikari_light_affects_instance(area_lights.data[light_index].mask, area_lights.data[light_index].bake_mode, draw_call.instance_index)) {
+					continue;
+				}
 
-		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+				light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
 #ifdef LIGHT_BACKLIGHT_USED
-				backlight,
+						backlight,
 #endif
 /*
 #ifdef LIGHT_TRANSMITTANCE_USED
-				transmittance_color,
-				transmittance_depth,
-				transmittance_boost,
+						transmittance_color,
+						transmittance_depth,
+						transmittance_boost,
 #endif
 */
 #ifdef LIGHT_RIM_USED
-				rim,
-				rim_tint,
+						rim,
+						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
-				binormal, tangent, anisotropy,
+						binormal, tangent, anisotropy,
 #endif
-				diffuse_light, direct_specular_light);
+						diffuse_light, direct_specular_light);
+			}
+		}
+	} else {
+		uint area_light_count = sc_area_lights(8);
+		uvec2 area_indices = instances.data[draw_call.instance_index].area_lights;
+		for (uint i = 0; i < area_light_count; i++) {
+			uint light_index = (i > 3) ? ((area_indices.y >> ((i - 4) * 8)) & 0xFF) : ((area_indices.x >> (i * 8)) & 0xFF);
+			if (i > 0 && light_index == 0xFF) {
+				break;
+			}
+
+			light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+#ifdef LIGHT_BACKLIGHT_USED
+					backlight,
+#endif
+			/*
+		#ifdef LIGHT_TRANSMITTANCE_USED
+							transmittance_color,
+							transmittance_depth,
+							transmittance_boost,
+		#endif
+			*/
+#ifdef LIGHT_RIM_USED
+					rim,
+					rim_tint,
+#endif
+#ifdef LIGHT_CLEARCOAT_USED
+					clearcoat, clearcoat_roughness, geo_normal,
+#endif // LIGHT_CLEARCOAT_USED
+#ifdef LIGHT_ANISOTROPY_USED
+					binormal, tangent, anisotropy,
+#endif
+					diffuse_light, direct_specular_light);
+		}
 	}
 #endif // !VERTEX_LIGHTING
 

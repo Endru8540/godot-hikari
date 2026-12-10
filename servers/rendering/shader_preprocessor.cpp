@@ -1349,7 +1349,8 @@ void ShaderPreprocessor::_prepare_state(ShaderPreprocessor::State &rp_state, con
 
 		if (rendering_method == "forward_plus") {
 			insert_builtin_define("CURRENT_RENDERER", _MKSTR(2), rp_state);
-		} else if (rendering_method == "mobile") {
+		} else if (rendering_method == "mobile" || rendering_method == "hikari") {
+			// Hikari is built on the Mobile renderer, so shaders written for Mobile keep working unchanged.
 			insert_builtin_define("CURRENT_RENDERER", _MKSTR(1), rp_state);
 		} else { // gl_compatibility
 			insert_builtin_define("CURRENT_RENDERER", _MKSTR(0), rp_state);

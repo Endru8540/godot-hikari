@@ -2499,6 +2499,8 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	}
 	renderer_hints += "mobile";
 	default_renderer_mobile = "mobile";
+	// Hikari runs on top of the Mobile renderer (z-binned lights, memory savings for tile-based GPUs).
+	renderer_hints += ",hikari";
 #endif // MOBILE_RD_ENABLED
 #endif
 
@@ -2522,6 +2524,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	if (!rendering_method.is_empty()) {
 		if (rendering_method != "forward_plus" &&
 				rendering_method != "mobile" &&
+				rendering_method != "hikari" &&
 				rendering_method != "gl_compatibility" &&
 				rendering_method != "dummy") {
 			OS::get_singleton()->print("Unknown rendering method '%s', aborting.\nValid options are ",
@@ -2608,7 +2611,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		bool valid_combination = false;
 		Vector<String> available_drivers;
 #ifdef RD_ENABLED
-		if (rendering_method == "forward_plus" || rendering_method == "mobile") {
+		if (rendering_method == "forward_plus" || rendering_method == "mobile" || rendering_method == "hikari") {
 #ifdef VULKAN_ENABLED
 			available_drivers.push_back("vulkan");
 #endif

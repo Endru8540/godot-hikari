@@ -32,6 +32,7 @@
 
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
+#include "servers/rendering/renderer_rd/forward_mobile/hikari_light_binner.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 
@@ -74,6 +75,16 @@ private:
 
 	SceneShaderForwardMobile scene_shader;
 	bool disable_ubershaders = false;
+
+	/* Hikari */
+
+	// True when the "hikari" rendering method runs on top of this renderer: lights are culled with z-bins and tile
+	// masks (HikariLightBinner) instead of per-object light lists, so there is no limit of 8 lights per object.
+	bool hikari = false;
+	HikariLightBinner *hikari_light_binner = nullptr;
+	RID hikari_empty_light_bins; // Bound in place of the bins when not running Hikari.
+
+	void _hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size);
 
 	/* Render Buffer */
 

@@ -837,6 +837,14 @@ public:
 	RID get_omni_light_buffer() { return omni_light_buffer; }
 	RID get_spot_light_buffer() { return spot_light_buffer; }
 	RID get_area_light_buffer() { return area_light_buffer; }
+
+	// Hikari: positional lights of the current camera, in light buffer order (sorted by distance).
+	uint32_t get_omni_light_count() const { return omni_light_count; }
+	uint32_t get_spot_light_count() const { return spot_light_count; }
+	uint32_t get_area_light_count() const { return area_light_count; }
+	// View-space position, cone axis (spot), bounding range and cosine of the spot angle of a light written by
+	// update_light_buffers(). For area lights the range is the center range: range + half the diagonal.
+	void positional_light_get_bounds(RSE::LightType p_type, uint32_t p_index, Vector3 &r_position, Vector3 &r_direction, float &r_range, float &r_cos_spot_angle) const;
 	RID get_directional_light_buffer() { return directional_light_buffer; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
 	uint32_t get_directional_light_blend_splits(uint32_t p_directional_light_count) const {

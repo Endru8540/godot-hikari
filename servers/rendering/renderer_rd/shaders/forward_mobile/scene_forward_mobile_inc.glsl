@@ -13,6 +13,11 @@
 
 #define USING_MOBILE_RENDERER
 
+#ifdef HIKARI_SUBGROUPS
+#extension GL_KHR_shader_subgroup_ballot : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#endif
+
 layout(push_constant, std430) uniform DrawCall {
 	uint uv_offset;
 	uint instance_index;
@@ -233,6 +238,11 @@ bool sc_material_feedback() {
 	return ((sc_packed_2() >> 1) & 1U) != 0;
 }
 
+// Hikari: positional lights come from z-bins and tile masks instead of per-object lists.
+bool sc_use_hikari_light_bins() {
+	return ((sc_packed_2() >> 2) & 1U) != 0;
+}
+
 layout(constant_id = 3) const bool sc_emulate_point_size = false;
 
 #ifdef POINT_SIZE_USED
@@ -438,6 +448,77 @@ material_feedback;
 #endif
 
 /* Set 2 Skeleton & Instancing (can change per item) */
+
+/* Hikari light bins (see HikariLightBinner in hikari_light_binner.h for the layout). */
+
+layout(set = 1, binding = 26, std430) restrict readonly buffer HikariLightBins {
+	uint data[];
+}
+hikari_light_bins;
+
+#define HIKARI_HEADER_TILE_COUNT_X 0
+#define HIKARI_HEADER_TILE_COUNT_Y 1
+#define HIKARI_HEADER_TILE_SHIFT 2
+#define HIKARI_HEADER_ZBIN_SCALE 3
+#define HIKARI_HEADER_ZBIN_COUNT 4
+#define HIKARI_HEADER_MASK_WORDS 5
+#define HIKARI_HEADER_ZBIN_OFFSET 8
+#define HIKARI_HEADER_MASK_OFFSET 11
+
+#define HIKARI_LIGHT_OMNI 0
+#define HIKARI_LIGHT_SPOT 1
+#define HIKARI_LIGHT_AREA 2
+
+// Finds the candidate lights of one type for a fragment: the index range of its z-bin and the start of its tile's
+// bit mask. Returns false when no light of that type can reach it.
+// p_pixel: framebuffer position in pixels, p_view_depth: positive distance along the view axis.
+bool hikari_light_range(uint p_type, vec2 p_pixel, float p_view_depth, out uint r_mask_base, out uint r_item_min, out uint r_item_max) {
+	r_mask_base = 0u;
+	r_item_min = 1u;
+	r_item_max = 0u;
+
+	uint words = hikari_light_bins.data[HIKARI_HEADER_MASK_WORDS + p_type];
+	uint bin_count = hikari_light_bins.data[HIKARI_HEADER_ZBIN_COUNT];
+	if (words == 0u || bin_count == 0u) {
+		return false; // No lights of this type.
+	}
+
+	float bin_f = p_view_depth * uintBitsToFloat(hikari_light_bins.data[HIKARI_HEADER_ZBIN_SCALE]);
+	if (!(bin_f >= 0.0 && bin_f < float(bin_count))) {
+		return false; // Beyond the reach of every light.
+	}
+	uint bin = hikari_light_bins.data[hikari_light_bins.data[HIKARI_HEADER_ZBIN_OFFSET + p_type] + uint(bin_f)];
+	r_item_min = bin & 0xFFFFu;
+	r_item_max = bin >> 16u;
+	if (r_item_min > r_item_max) {
+		return false; // Empty bin.
+	}
+
+	uint shift = hikari_light_bins.data[HIKARI_HEADER_TILE_SHIFT];
+	uvec2 tile_count = uvec2(hikari_light_bins.data[HIKARI_HEADER_TILE_COUNT_X], hikari_light_bins.data[HIKARI_HEADER_TILE_COUNT_Y]);
+	uvec2 tile = min(uvec2(max(p_pixel, vec2(0.0))) >> shift, tile_count - uvec2(1u));
+	r_mask_base = hikari_light_bins.data[HIKARI_HEADER_MASK_OFFSET + p_type] + (tile.y * tile_count.x + tile.x) * words;
+	return true;
+}
+
+// Bits of one mask word of the tile, restricted to the z-bin's index range.
+uint hikari_light_mask(uint p_mask_base, uint p_word, uint p_item_min, uint p_item_max) {
+	uint first = p_word * 32u;
+	uint lo = max(p_item_min, first) - first;
+	uint hi = min(p_item_max, first + 31u) - first;
+	return hikari_light_bins.data[p_mask_base + p_word] & (0xFFFFFFFFu >> (31u - hi)) & (0xFFFFFFFFu << lo);
+}
+
+// Per-object lists are culled on the CPU; bins are not, so they check the light's cull mask and bake mode here.
+bool hikari_light_affects_instance(uint p_light_mask, uint p_light_bake_mode, uint p_instance_index) {
+	if ((p_light_mask & instances.data[p_instance_index].layer_mask) == 0u) {
+		return false;
+	}
+	if (p_light_bake_mode == LIGHT_BAKE_STATIC && bool(instances.data[p_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
+		return false; // Statically baked light and the object uses a lightmap.
+	}
+	return true;
+}
 
 layout(set = 2, binding = 0, std430) restrict readonly buffer Transforms {
 	vec4 data[];

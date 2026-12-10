@@ -696,7 +696,7 @@ void RendererEnvironmentStorage::environment_set_ssao(RID p_env, bool p_enable, 
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL(env);
 #ifdef DEBUG_ENABLED
-	if (OS::get_singleton()->get_current_rendering_method() == "mobile" && p_enable) {
+	if ((OS::get_singleton()->get_current_rendering_method() == "mobile" || OS::get_singleton()->get_current_rendering_method() == "hikari") && p_enable) {
 		WARN_PRINT_ONCE_ED("Screen-space ambient occlusion (SSAO) is only available when using the Forward+ or Compatibility renderers.");
 	}
 #endif

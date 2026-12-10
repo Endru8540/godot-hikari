@@ -31,6 +31,7 @@
 #include "render_forward_mobile.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -751,7 +752,29 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 	}
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
 
+	{
+		// Hikari light bins (an empty header when Hikari is off; the shader only reads them when it is on).
+		RD::Uniform u;
+		u.binding = 26;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		RID bins = (hikari_light_binner && hikari_light_binner->get_buffer().is_valid()) ? hikari_light_binner->get_buffer() : hikari_empty_light_bins;
+		u.append_id(bins);
+		uniforms.push_back(u);
+	}
+
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
+}
+
+void RenderForwardMobile::_hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size) {
+	if (!hikari_light_binner) {
+		return;
+	}
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	// Same projection the shaders use, including the Y flip of the render target.
+	Projection correction;
+	correction.set_depth_correction(scene_data->flip_y);
+	const Projection projection = correction * scene_data->cam_projection;
+	hikari_light_binner->update(RendererRD::LightStorage::get_singleton(), projection, scene_data->z_near, scene_data->z_far, p_screen_size, scene_data->view_count > 1);
 }
 
 void RenderForwardMobile::_setup_lightmaps(const RenderDataRD *p_render_data, const PagedArray<RID> &p_lightmaps, const Transform3D &p_cam_transform) {
@@ -1194,6 +1217,9 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 	_pre_opaque_render(p_render_data);
 
+	// Hikari: cull this camera's positional lights into z-bins and tile masks before any pass binds them.
+	_hikari_update_light_bins(p_render_data, screen_size);
+
 	SceneShaderForwardMobile::ShaderSpecialization base_specialization = scene_shader.default_specialization;
 
 	{
@@ -1215,6 +1241,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			base_specialization.use_depth_fog = p_render_data->environment.is_valid() && environment_get_fog_mode(p_render_data->environment) == RSE::EnvironmentFogMode::ENV_FOG_MODE_DEPTH;
 		}
 
+		base_specialization.use_hikari_light_bins = hikari;
 		base_specialization.scene_use_ambient_cubemap = use_ambient_cubemap;
 		base_specialization.scene_use_reflection_color = use_reflection_color;
 		base_specialization.scene_use_reflection_cubemap = use_reflection_cubemap;
@@ -2826,6 +2853,10 @@ void RenderForwardMobile::geometry_instance_free(RenderGeometryInstance *p_geome
 }
 
 uint32_t RenderForwardMobile::geometry_instance_get_pair_mask() {
+	if (hikari) {
+		// Lights are culled per pixel from z-bins and tile masks, so objects are never paired with lights.
+		return ((1 << RSE::INSTANCE_REFLECTION_PROBE) + (1 << RSE::INSTANCE_DECAL));
+	}
 	return ((1 << RSE::INSTANCE_LIGHT) + (1 << RSE::INSTANCE_REFLECTION_PROBE) + (1 << RSE::INSTANCE_DECAL));
 }
 
@@ -2834,7 +2865,7 @@ uint32_t RenderForwardMobile::get_max_lights_total() {
 }
 
 uint32_t RenderForwardMobile::get_max_lights_per_mesh() {
-	return (uint32_t)MAX_RDL_CULL;
+	return hikari ? 0 : (uint32_t)MAX_RDL_CULL;
 }
 
 void RenderForwardMobile::GeometryInstanceForwardMobile::clear_light_instances() {
@@ -3610,6 +3641,19 @@ void RenderForwardMobile::_update_shader_quality_settings() {
 RenderForwardMobile::RenderForwardMobile() {
 	singleton = this;
 
+	hikari = OS::get_singleton()->get_current_rendering_method() == "hikari";
+	if (hikari) {
+		hikari_light_binner = memnew(HikariLightBinner);
+		print_verbose("Hikari: z-binned light culling enabled.");
+	}
+	{
+		// A valid, empty bin buffer for the shader layout when Hikari is off (and before the first frame).
+		LocalVector<uint32_t> empty_header;
+		empty_header.resize(HikariLightBinner::HEADER_SIZE);
+		memset(empty_header.ptr(), 0, empty_header.size() * sizeof(uint32_t));
+		hikari_empty_light_bins = RD::get_singleton()->storage_buffer_create(empty_header.size() * sizeof(uint32_t), empty_header.span().reinterpret<uint8_t>());
+	}
+
 	disable_ubershaders = RD::get_singleton()->get_driver_workarounds().disable_ubershaders;
 	if (disable_ubershaders) {
 		print_verbose("Ubershaders: Disabled");
@@ -3627,6 +3671,19 @@ RenderForwardMobile::RenderForwardMobile() {
 	}
 	// defines += "\n#define SDFGI_OCT_SIZE " + itos(gi.sdfgi_get_lightprobe_octahedron_size()) + "\n";
 	defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
+
+	if (hikari) {
+		// Hikari walks light masks uniformly across the subgroup when the device can (as Forward+ does): fewer
+		// divergent iterations, and the light index stays uniform so loads from the light buffers are scalar.
+		const uint64_t stages = RD::get_singleton()->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS);
+		const uint64_t operations = RD::get_singleton()->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS);
+		const uint64_t required = RD::SUBGROUP_BALLOT_BIT | RD::SUBGROUP_ARITHMETIC_BIT;
+		if ((stages & RD::SHADER_STAGE_FRAGMENT_BIT) && (stages & RD::SHADER_STAGE_VERTEX_BIT) && (operations & required) == required) {
+			defines += "\n#define HIKARI_SUBGROUPS\n";
+		} else {
+			print_verbose("Hikari: subgroup operations unavailable, light masks are walked per fragment.");
+		}
+	}
 
 	bool force_vertex_shading = GLOBAL_GET("rendering/shading/overrides/force_vertex_shading");
 	if (force_vertex_shading) {
@@ -3682,6 +3739,14 @@ RenderForwardMobile::RenderForwardMobile() {
 
 RenderForwardMobile::~RenderForwardMobile() {
 	RSG::light_storage->directional_shadow_atlas_set_size(0);
+
+	if (hikari_light_binner) {
+		memdelete(hikari_light_binner);
+		hikari_light_binner = nullptr;
+	}
+	if (hikari_empty_light_bins.is_valid()) {
+		RD::get_singleton()->free_rid(hikari_empty_light_bins);
+	}
 
 	if (ltc.lut1_texture.is_valid()) {
 		RS::get_singleton()->free_rid(ltc.lut1_texture);
