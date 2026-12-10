@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_set.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/forward_mobile/hikari_light_binner.h"
@@ -711,6 +712,19 @@ public:
 		bool uses_transparent = false;
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
+
+		// Surfaces that share all of these (instances of one mesh with one material) need the same pipelines.
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_64(uint64_t(mesh_surface));
+			h = hash_murmur3_one_64(uint64_t(mesh_surface_shadow), h);
+			h = hash_murmur3_one_64(uint64_t(shader), h);
+			h = hash_murmur3_one_64(uint64_t(shader_shadow), h);
+			h = hash_murmur3_one_32(uint32_t(instanced) | uint32_t(uses_opaque) << 1 | uint32_t(uses_transparent) << 2 | uint32_t(uses_depth) << 3 | uint32_t(can_use_lightmap) << 4, h);
+			return hash_fmix32(h);
+		}
+		bool operator==(const SurfacePipelineData &p_other) const {
+			return mesh_surface == p_other.mesh_surface && mesh_surface_shadow == p_other.mesh_surface_shadow && shader == p_other.shader && shader_shadow == p_other.shader_shadow && instanced == p_other.instanced && uses_opaque == p_other.uses_opaque && uses_transparent == p_other.uses_transparent && uses_depth == p_other.uses_depth && can_use_lightmap == p_other.can_use_lightmap;
+		}
 	};
 
 	struct GlobalPipelineData {
@@ -749,7 +763,7 @@ public:
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
-	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, HashSet<SurfacePipelineData> *r_compiled = nullptr);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 

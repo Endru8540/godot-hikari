@@ -3635,7 +3635,7 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 	}
 }
 
-void RenderForwardMobile::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
+void RenderForwardMobile::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, HashSet<SurfacePipelineData> *r_compiled) {
 	bool uses_alpha_pass = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0;
 	SurfacePipelineData surface;
 	surface.mesh_surface = p_surface_cache->surface;
@@ -3647,6 +3647,13 @@ void RenderForwardMobile::_mesh_generate_all_pipelines_for_surface_cache(Geometr
 	surface.uses_transparent = uses_alpha_pass;
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
+	if (r_compiled != nullptr) {
+		// Many instances of one mesh and material: build and look up their pipeline keys once per update.
+		if (r_compiled->has(surface)) {
+			return;
+		}
+		r_compiled->insert(surface);
+	}
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 }
 
@@ -3659,10 +3666,12 @@ void RenderForwardMobile::_update_dirty_geometry_instances() {
 }
 
 void RenderForwardMobile::_update_dirty_geometry_pipelines() {
+	// Surfaces already handled in this update; equal ones need no second pass over their pipeline keys.
+	HashSet<SurfacePipelineData> compiled;
 	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
-			_mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required);
+			_mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required, &compiled);
 
 			if (surface_cache.compilation_dirty_element.in_list()) {
 				// Remove any elements from the dirty list as they don't need to be processed again.
@@ -3679,7 +3688,7 @@ void RenderForwardMobile::_update_dirty_geometry_pipelines() {
 
 		while (geometry_surface_compilation_dirty_list.first() != nullptr) {
 			GeometryInstanceSurfaceDataCache *surface_cache = geometry_surface_compilation_dirty_list.first()->self();
-			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled);
+			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled, &compiled);
 			surface_cache->compilation_dirty_element.remove_from_list();
 		}
 	}
