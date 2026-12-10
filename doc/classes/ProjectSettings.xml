@@ -3115,6 +3115,18 @@
 			The VoxelGI quality to use. High quality leads to more precise lighting and better reflections, but is slower to render. This setting does not affect the baked data and doesn't require baking the [VoxelGI] again to apply.
 			[b]Note:[/b] This property is only read when the project starts. To control VoxelGI quality at runtime, call [method RenderingServer.voxel_gi_set_quality] instead.
 		</member>
+		<member name="rendering/hikari/memory/gpu_texture_streaming" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], streamed textures change their mipmap chain on the GPU: when detail drops, the remaining levels are copied from the resident texture without any disk access, and when detail rises, only the new levels are read from disk and uploaded. If [code]false[/code], every change reloads and uploads the whole chain from disk.
+			[b]Note:[/b] Textures whose format has to be converted for the GPU always use the full reload.
+		</member>
+		<member name="rendering/hikari/memory/sparse_blend_shapes" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], blend shapes of 3D meshes are stored on the GPU in a sparse layout: for each vertex, only the shapes that change it are kept. Meshes with many shapes that each move a small part of the mesh (such as facial expressions) use much less video memory. The layout is only used when it is smaller than 75% of the dense one, and the rendered result is the same.
+			[b]Note:[/b] This setting is only effective with the RenderingDevice-based rendering methods (Forward+, Mobile and Hikari).
+		</member>
+		<member name="rendering/hikari/memory/transient_msaa" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the multisampled color and depth buffers of the Mobile and Hikari rendering methods are created as transient attachments. On tile-based GPUs (most mobile GPUs) they then live only in on-chip tile memory and use no video memory.
+			[b]Note:[/b] Compositor effects cannot read the multisampled buffers when this is enabled. They can still read the resolved color and depth buffers.
+		</member>
 		<member name="rendering/lightmapping/bake_performance/max_rays_per_pass" type="int" setter="" getter="" default="4">
 			The maximum number of rays that can be thrown per pass when baking lightmaps with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.
 			[b]Note:[/b] Using a value that is too high for your system can cause crashes due to the GPU being unresponsive for long periods of time, and the graphics driver being reset by the OS.

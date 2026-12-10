@@ -3826,6 +3826,11 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/cluster_builder/max_clustered_elements", PROPERTY_HINT_RANGE, "32,8192,1"), 512);
 
+	// Hikari renderer settings.
+	GLOBAL_DEF_RST("rendering/hikari/memory/transient_msaa", true);
+	GLOBAL_DEF_RST("rendering/hikari/memory/sparse_blend_shapes", true);
+	GLOBAL_DEF("rendering/hikari/memory/gpu_texture_streaming", true);
+
 	// OpenGL limits
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_renderable_elements", PROPERTY_HINT_RANGE, "1024,65536,1"), 65536);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_decals", PROPERTY_HINT_RANGE, "2,512,1"), 64);
