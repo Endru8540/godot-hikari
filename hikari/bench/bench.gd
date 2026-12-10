@@ -40,6 +40,18 @@ var gpu_pass_frames := 0
 var last_timestamp_frame := -1
 var results: Array[Dictionary] = []
 var finished := false
+# Free camera after the run: orbit around a target, zoom, pan (mouse, touch, keys).
+var free_camera := false
+var orbit_target := Vector3(0, 0.75, 0)
+var orbit_yaw := 0.0
+var orbit_pitch := -0.25
+var orbit_distance := 7.0
+var touches := {} # Touch index -> position, for pinch and two-finger pan.
+var results_text := ""
+var results_panel: PanelContainer
+var buttons: HBoxContainer
+var results_button: Button
+var resolution_button: Button
 
 var camera: Camera3D
 var sun: DirectionalLight3D
@@ -328,10 +340,13 @@ func _process(p_delta: float) -> void:
 
 
 func _animate(p_time: float) -> void:
-	# The camera path depends only on time, so every run sees the same views.
-	var angle := p_time * 0.25
-	camera.position = Vector3(cos(angle) * 7.0, 2.1 + sin(p_time * 0.4) * 0.5, sin(angle) * 7.0)
-	camera.look_at(Vector3(0, 0.75, 0))
+	if free_camera:
+		_update_free_camera()
+	else:
+		# The camera path depends only on time, so every run sees the same views.
+		var angle := p_time * 0.25
+		camera.position = Vector3(cos(angle) * 7.0, 2.1 + sin(p_time * 0.4) * 0.5, sin(angle) * 7.0)
+		camera.look_at(Vector3(0, 0.75, 0))
 
 	for mesh_index in face_meshes.size():
 		var mesh_instance := face_meshes[mesh_index]
@@ -381,8 +396,8 @@ func _sample_gpu_passes() -> void:
 	last_timestamp_frame = rd.get_captured_timestamps_frame()
 	for i in rd.get_captured_timestamps_count() - 1:
 		var pass_name := rd.get_captured_timestamp_name(i)
-		if pass_name.begins_with("<") or pass_name.begins_with(">"):
-			continue # Section markers, not passes.
+		if pass_name.begins_with("<") or pass_name.begins_with(">") or pass_name.begins_with("vp_"):
+			continue # Section markers and the viewport's own render time markers, not passes.
 		var ns := rd.get_captured_timestamp_gpu_time(i + 1) - rd.get_captured_timestamp_gpu_time(i)
 		gpu_passes[pass_name] = gpu_passes.get(pass_name, 0) + ns
 	gpu_pass_frames += 1
@@ -475,8 +490,9 @@ func _finish() -> void:
 			for p in r["gpu_passes"].slice(0, 4):
 				parts.push_back("%s %.2f" % [p["name"], p["ms"]])
 			lines.append("%s: %s" % [r["id"], " · ".join(parts)])
-	lines.append("Нажмите или коснитесь экрана, чтобы запустить заново.")
-	hud.text = "\n".join(lines)
+	results_text = "\n".join(lines)
+	hud.text = results_text
+	buttons.visible = true
 
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
 	var path := "user://hikari_bench_%s_%s.json" % [info["rendering_method"], stamp]
@@ -508,10 +524,148 @@ func _build_hud() -> void:
 	hud = Label.new()
 	hud.add_theme_font_size_override("font_size", 18)
 	panel.add_child(hud)
+	results_panel = panel
+
+	# Shown when the run is over.
+	buttons = HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 12)
+	buttons.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	buttons.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	buttons.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	buttons.visible = false
+	layer.add_child(buttons)
+	var look := _add_button("Осмотреть сцену")
+	look.pressed.connect(_toggle_free_camera)
+	results_button = _add_button("Скрыть результаты")
+	results_button.visible = false
+	results_button.pressed.connect(func():
+		results_panel.visible = not results_panel.visible
+		results_button.text = "Скрыть результаты" if results_panel.visible else "Результаты")
+	resolution_button = _add_button("3D: 100%")
+	resolution_button.visible = false
+	resolution_button.pressed.connect(_toggle_resolution)
+	var again := _add_button("Заново")
+	again.pressed.connect(func(): get_tree().reload_current_scene())
+
+
+func _add_button(p_text: String) -> Button:
+	var button := Button.new()
+	button.text = p_text
+	button.custom_minimum_size = Vector2(200, 64)
+	button.add_theme_font_size_override("font_size", 22)
+	button.focus_mode = Control.FOCUS_NONE
+	buttons.add_child(button)
+	return button
+
+
+# --- Free camera ------------------------------------------------------------------------------------------
+
+func _toggle_free_camera() -> void:
+	free_camera = not free_camera
+	results_button.visible = free_camera
+	resolution_button.visible = free_camera
+	_update_resolution_button()
+	if free_camera:
+		# Start from where the scripted camera is.
+		var offset := camera.position - orbit_target
+		orbit_distance = offset.length()
+		orbit_yaw = atan2(offset.x, offset.z)
+		orbit_pitch = -asin(clampf(offset.y / orbit_distance, -1.0, 1.0))
+		results_panel.visible = false
+		results_button.text = "Результаты"
+	else:
+		results_panel.visible = true
+		hud.text = results_text
+	(buttons.get_child(0) as Button).text = "Камера по кругу" if free_camera else "Осмотреть сцену"
+
+
+func _toggle_resolution() -> void:
+	get_viewport().scaling_3d_scale = 0.67 if get_viewport().scaling_3d_scale >= 0.99 else 1.0
+	_update_resolution_button()
+
+
+# Shows the current 3D render scale.
+func _update_resolution_button() -> void:
+	resolution_button.text = "3D: %d%%" % roundi(get_viewport().scaling_3d_scale * 100.0)
+
+
+func _update_free_camera() -> void:
+	# Keys: WASD move the target in the view plane, Q/E down/up, +/- zoom.
+	var dt := get_process_delta_time()
+	var move := Vector3.ZERO
+	if Input.is_key_pressed(KEY_W): move.z -= 1.0
+	if Input.is_key_pressed(KEY_S): move.z += 1.0
+	if Input.is_key_pressed(KEY_A): move.x -= 1.0
+	if Input.is_key_pressed(KEY_D): move.x += 1.0
+	if Input.is_key_pressed(KEY_Q): move.y -= 1.0
+	if Input.is_key_pressed(KEY_E): move.y += 1.0
+	if move != Vector3.ZERO:
+		var flat := Basis(Vector3.UP, orbit_yaw)
+		orbit_target += flat * move * maxf(orbit_distance, 1.0) * dt
+	if Input.is_key_pressed(KEY_EQUAL) or Input.is_key_pressed(KEY_KP_ADD): _zoom(1.0 - dt * 1.5)
+	if Input.is_key_pressed(KEY_MINUS) or Input.is_key_pressed(KEY_KP_SUBTRACT): _zoom(1.0 + dt * 1.5)
+
+	orbit_pitch = clampf(orbit_pitch, -1.5, 1.5)
+	# Keep the camera above the ground.
+	var lowest := 0.15
+	if orbit_target.y - sin(orbit_pitch) * orbit_distance < lowest:
+		orbit_pitch = asin(clampf((orbit_target.y - lowest) / orbit_distance, -1.0, 1.0))
+	var direction := Basis(Vector3.UP, orbit_yaw) * Basis(Vector3.RIGHT, orbit_pitch) * Vector3(0, 0, 1)
+	camera.position = orbit_target + direction * orbit_distance
+	camera.look_at(orbit_target)
+
+
+func _zoom(p_factor: float) -> void:
+	orbit_distance = clampf(orbit_distance * p_factor, 0.3, 80.0)
+
+
+func _rotate(p_relative: Vector2) -> void:
+	orbit_yaw -= p_relative.x * 0.006
+	orbit_pitch -= p_relative.y * 0.006
+
+
+func _pan(p_relative: Vector2) -> void:
+	var scale := orbit_distance * 0.0015
+	orbit_target += camera.global_basis * Vector3(-p_relative.x * scale, p_relative.y * scale, 0.0)
 
 
 func _unhandled_input(p_event: InputEvent) -> void:
-	if not finished:
+	if not free_camera:
 		return
-	if (p_event is InputEventScreenTouch and p_event.pressed) or (p_event is InputEventMouseButton and p_event.pressed):
-		get_tree().reload_current_scene()
+	# Touch: one finger rotates; two fingers pinch to zoom and move together to pan.
+	if p_event is InputEventScreenTouch:
+		if p_event.pressed:
+			touches[p_event.index] = p_event.position
+		else:
+			touches.erase(p_event.index)
+		return
+	if p_event is InputEventScreenDrag:
+		if touches.size() >= 2 and touches.has(p_event.index):
+			var other_index: int = touches.keys()[0] if touches.keys()[0] != p_event.index else touches.keys()[1]
+			var other: Vector2 = touches[other_index]
+			var before: float = (touches[p_event.index] as Vector2).distance_to(other)
+			var after: float = p_event.position.distance_to(other)
+			if before > 1.0 and after > 1.0:
+				_zoom(before / after)
+			_pan(p_event.relative * 0.5)
+		else:
+			_rotate(p_event.relative)
+		touches[p_event.index] = p_event.position
+		return
+	# Mouse events made from touches were handled above.
+	if p_event is InputEventMouse and p_event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if p_event is InputEventMouseMotion:
+		if p_event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			_rotate(p_event.relative)
+		elif p_event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+			_pan(p_event.relative)
+	elif p_event is InputEventMouseButton and p_event.pressed:
+		if p_event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom(0.9)
+		elif p_event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom(1.1)
+	elif p_event is InputEventMagnifyGesture:
+		_zoom(1.0 / maxf(p_event.factor, 0.01))
+	elif p_event is InputEventPanGesture:
+		_rotate(p_event.delta * 8.0)

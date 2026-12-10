@@ -27,7 +27,7 @@ For each stage the benchmark records:
 
 V-Sync is off. On Android, the benchmark asks for mailbox presentation and turns off frame pacing (Swappy), so it is not held to 60/30/20 FPS.
 
-When the run ends, the table appears on screen. The JSON is saved to `user://hikari_bench_<method>_<date>.json` and printed to the console as a `HIKARI_BENCH_RESULT {...}` line. Tap or click to run it again.
+When the run ends, the table appears on screen, with buttons to look around the scene (the state of the last stage), to switch the 3D render scale between 67% and 100%, and to run again. Free camera: drag to rotate, wheel or pinch to zoom, right/middle drag or two fingers to pan, WASD/QE to move, +/- to zoom. The JSON is saved to `user://hikari_bench_<method>_<date>.json` and printed to the console as a `HIKARI_BENCH_RESULT {...}` line. On a PC, a copy is also written next to the executable.
 
 ## PC
 
