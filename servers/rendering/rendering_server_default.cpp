@@ -297,6 +297,14 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+#ifdef RD_ENABLED
+		// The render thread has exited: the main RenderingDevice comes back to the main thread, which destroys it
+		// with the display server (otherwise RenderingDevice::finalize() fails its render thread check).
+		RenderingDevice *rd = RenderingDevice::get_singleton();
+		if (rd) {
+			rd->make_current();
+		}
+#endif // RD_ENABLED
 	} else {
 		_finish();
 	}
