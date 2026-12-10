@@ -3387,7 +3387,11 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 
 		device_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
-		if (swappy_frame_pacer_enable) {
+		bool use_swappy = swappy_frame_pacer_enable;
+		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+			use_swappy = use_swappy && ((SwapChain *)(p_swap_chains[i].id))->use_swappy;
+		}
+		if (use_swappy) {
 			err = SwappyVk_queuePresent(device_queue.queue, &present_info);
 		} else {
 			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
@@ -3703,7 +3707,7 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 
 	if (swap_chain->vk_swapchain != VK_NULL_HANDLE) {
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
-		if (swappy_frame_pacer_enable) {
+		if (swap_chain->use_swappy) {
 			// Swappy has a bug where the ANativeWindow will be leaked if we call
 			// SwappyVk_destroySwapchain, so we must release it by hand.
 			SwappyVk_setWindow(vk_device, swap_chain->vk_swapchain, nullptr);
@@ -3836,6 +3840,14 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	}
 
 	bool present_mode_available = present_modes.has(present_mode);
+	if (!present_mode_available && surface->vsync_mode == DisplayServerEnums::VSYNC_DISABLED && present_modes.has(VK_PRESENT_MODE_MAILBOX_KHR)) {
+		// Some platforms (Android) have no immediate mode. Mailbox is the closest: frames are not capped to the
+		// display refresh rate, and the newest one is shown without tearing.
+		print_verbose("V-Sync mode Disabled is not available, using Mailbox (uncapped, no tearing) instead.");
+		surface->vsync_mode = DisplayServerEnums::VSYNC_MAILBOX;
+		present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+		present_mode_available = true;
+	}
 	if (!present_mode_available) {
 		// Present mode is not available, fall back to FIFO which is guaranteed to be supported.
 		WARN_PRINT(vformat("The requested V-Sync mode %s is not available. Falling back to V-Sync mode Enabled.", present_mode_name));
@@ -3920,7 +3932,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
-	if (swappy_frame_pacer_enable) {
+	// Swappy paces frames to the display refresh (60, 30, 20 FPS...). That is the point of V-Sync, but it would cap
+	// a swap chain the project asked to run uncapped.
+	swap_chain->use_swappy = swappy_frame_pacer_enable && (surface->vsync_mode == DisplayServerEnums::VSYNC_ENABLED || surface->vsync_mode == DisplayServerEnums::VSYNC_ADAPTIVE);
+	if (swap_chain->use_swappy) {
 		SwappyVk_initAndGetRefreshCycleDuration(get_jni_env(), static_cast<OS_Android *>(OS::get_singleton())->get_godot_java()->get_activity(), physical_device,
 				vk_device, swap_chain->vk_swapchain, &swap_chain->refresh_duration);
 		SwappyVk_setWindow(vk_device, swap_chain->vk_swapchain, static_cast<OS_Android *>(OS::get_singleton())->get_native_window());
@@ -4230,7 +4245,7 @@ void RenderingDeviceDriverVulkan::swap_chain_set_max_fps(SwapChainID p_swap_chai
 	}
 
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
-	if (swap_chain->vk_swapchain != VK_NULL_HANDLE) {
+	if (swap_chain->use_swappy && swap_chain->vk_swapchain != VK_NULL_HANDLE) {
 		const uint64_t max_time = p_max_fps > 0 ? uint64_t((1000.0 * 1000.0 * 1000.0) / p_max_fps) : 0;
 		SwappyVk_setSwapIntervalNS(vk_device, swap_chain->vk_swapchain, MAX(swap_chain->refresh_duration, max_time));
 	}

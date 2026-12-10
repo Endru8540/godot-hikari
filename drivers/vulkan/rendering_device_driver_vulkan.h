@@ -442,6 +442,8 @@ private:
 		uint32_t image_index = 0;
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
+		// Swappy paces presentation to the display refresh, so it is used only for swap chains with V-Sync.
+		bool use_swappy = false;
 #endif
 	};
 
