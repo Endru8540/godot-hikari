@@ -444,6 +444,9 @@
 		<constant name="TONE_MAPPER_AGX" value="4" enum="ToneMapper">
 			Uses an adjustable film-like tonemapping curve and desaturates bright values for a more realistic appearance. Better than other tonemappers at maintaining the hue of colors as they become brighter. The slowest tonemapping option.
 		</constant>
+		<constant name="TONE_MAPPER_HIKARI" value="5" enum="ToneMapper">
+			Anime-style tonemapper: colors keep their hue and stay exactly as lit below 60% of the output range, so flat cel shading keeps its painted colors; above that, a smooth shoulder brings everything up to [member tonemap_white] (at least [code]3.0[/code]) into range, and only the brightest highlights, close to white, fade toward white. Cheap: a few operations per pixel. With the Mobile renderer and [member Viewport.use_hdr_2d] disabled, a white of [code]2.0[/code] is used.
+		</constant>
 		<constant name="GLOW_BLEND_MODE_ADDITIVE" value="0" enum="GlowBlendMode">
 			Adds the glow effect to the scene.
 		</constant>

@@ -237,11 +237,29 @@ vec3 srgb_to_linear(vec3 color) {
 	return mix(pow((color.rgb + a) * (1.0f / (vec3(1.0f) + a)), vec3(2.4f)), color.rgb * (1.0f / 12.92f), lessThan(color.rgb, vec3(0.04045f)));
 }
 
+// Hikari: an anime-style tonemapper. Colors keep their hue and stay untouched below the knee, so flat cel shading
+// keeps its painted colors; above it, a smooth shoulder (slope 1 at the knee) brings everything up to white into the
+// output range, and only the brightest highlights (close to white) fade toward white, as in anime.
+vec3 tonemap_hikari(vec3 color, float white, float output_max) {
+	const float knee_fraction = 0.6;
+	float knee = knee_fraction * output_max;
+	float peak = max(color.r, max(color.g, color.b));
+	if (peak <= knee) {
+		return color;
+	}
+	white = max(white, output_max * 1.01);
+	float t = min((peak - knee) / (white - knee), 1.0);
+	float shoulder = 1.0 - pow(1.0 - t, (white - knee) / (output_max - knee));
+	float mapped = knee + (output_max - knee) * shoulder;
+	return mix(color * (mapped / peak), vec3(mapped), 0.25 * smoothstep(0.5, 1.0, t));
+}
+
 #define TONEMAPPER_LINEAR 0
 #define TONEMAPPER_REINHARD 1
 #define TONEMAPPER_FILMIC 2
 #define TONEMAPPER_ACES 3
 #define TONEMAPPER_AGX 4
+#define TONEMAPPER_HIKARI 5
 
 vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	if (params.tonemapper == TONEMAPPER_LINEAR) {
@@ -258,6 +276,8 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 		return tonemap_filmic(color);
 	} else if (params.tonemapper == TONEMAPPER_ACES) {
 		return tonemap_aces(color);
+	} else if (params.tonemapper == TONEMAPPER_HIKARI) {
+		return tonemap_hikari(color, params.tonemapper_params.x, params.tonemapper_params.y);
 	} else { // TONEMAPPER_AGX
 		return tonemap_agx(color);
 	}

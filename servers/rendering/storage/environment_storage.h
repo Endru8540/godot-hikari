@@ -44,6 +44,12 @@ public:
 			float white_squared;
 		};
 
+		// Hikari:
+		struct {
+			float hikari_white;
+			float hikari_output_max;
+		};
+
 		// Filmic and ACES:
 		struct {
 			float white_tonemapped;

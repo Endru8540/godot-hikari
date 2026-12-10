@@ -251,6 +251,13 @@ float RendererEnvironmentStorage::environment_get_white(RID p_env, bool p_limit_
 			// is maintained in the shoulder.
 			return agx_white * p_output_max_value;
 		}
+	} else if (env->tone_mapper == RSE::ENV_TONE_MAPPER_HIKARI) {
+		// Hikari maps white to the top of the output range (at least 3.0, so ordinary highlights keep their color).
+		// With the Mobile renderer's limited range (no HDR 2D), colors do not go above 2.0, so that is the white.
+		if (p_limit_agx_white) {
+			return 2.0;
+		}
+		return MAX(3.0, env->white) * p_output_max_value;
 	} else { // Reinhard
 		// The Reinhard tonemapper is not designed to have a white parameter
 		// that is less than the output max value. This is especially important
@@ -282,6 +289,9 @@ RendererEnvironmentStorage::TonemapParameters RendererEnvironmentStorage::enviro
 
 	if (env->tone_mapper == RSE::ENV_TONE_MAPPER_LINEAR) {
 		// Linear has no tonemapping parameters
+	} else if (env->tone_mapper == RSE::ENV_TONE_MAPPER_HIKARI) {
+		tonemap_parameters.hikari_white = white;
+		tonemap_parameters.hikari_output_max = p_output_max_value;
 	} else if (env->tone_mapper == RSE::ENV_TONE_MAPPER_REINHARD) {
 		tonemap_parameters.white_squared = (white * white) / p_output_max_value;
 	} else if (env->tone_mapper == RSE::ENV_TONE_MAPPER_FILMIC) {
