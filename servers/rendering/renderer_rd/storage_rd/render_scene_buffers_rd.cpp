@@ -31,7 +31,9 @@
 #include "render_scene_buffers_rd.h"
 #include "render_scene_buffers_rd.compat.inc"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_server.h" // IWYU pragma: keep // Needed to bind RSE enums.
@@ -152,6 +154,29 @@ void RenderSceneBuffersRD::cleanup() {
 #endif
 }
 
+// Hikari: decides whether a multisampled color (p_depth == false) or depth (p_depth == true) buffer can be
+// created with TEXTURE_USAGE_TRANSIENT_BIT. A transient texture can only be used as a render pass attachment:
+// it cannot be sampled, copied or used as storage. That holds for the tile-based renderers, which resolve MSAA
+// with resolve attachments inside the render pass. Forward+ resolves depth with a compute shader that samples
+// the MSAA depth, so it is excluded. Contents that must survive between render passes (a transparent pass that
+// could not be merged) are still correct: the driver commits lazily allocated memory on demand.
+static bool _use_transient_msaa(bool p_depth, bool p_can_be_storage) {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/hikari/memory/transient_msaa")) {
+		return false;
+	}
+	if (p_can_be_storage) {
+		return false; // Forward+ and other storage paths sample or copy the MSAA buffers.
+	}
+	const String method = OS::get_singleton()->get_current_rendering_method();
+	if (method != "mobile" && method != "hikari") {
+		return false;
+	}
+	if (p_depth && !RD::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE)) {
+		return false; // Without depth resolve attachments the depth copy samples the MSAA depth buffer.
+	}
+	return true;
+}
+
 void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_config) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -185,9 +210,6 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	const bool resolve_target = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
 	create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), get_color_usage_bits(resolve_target, false, can_be_storage));
 
-	// TODO: Detect when it is safe to use RD::TEXTURE_USAGE_TRANSIENT_BIT for RB_TEX_DEPTH, RB_TEX_COLOR_MSAA and/or RB_TEX_DEPTH_MSAA.
-	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
-
 	// Create our depth buffer.
 	create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
 
@@ -196,8 +218,21 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 		texture_samples = RD::TEXTURE_SAMPLES_1;
 	} else {
 		texture_samples = msaa_to_samples(msaa_3d);
-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+
+		// Hikari: on the tile-based (mobile and hikari) paths the multisampled buffers are only ever used as
+		// render pass attachments and resolved inside the pass, so they can live in tile memory
+		// (lazily allocated, never backed by VRAM on TBDR GPUs). See _use_transient_msaa() for the conditions.
+		uint32_t color_msaa_usage = get_color_usage_bits(false, true, can_be_storage);
+		uint32_t depth_msaa_usage = get_depth_usage_bits(false, true, can_be_storage);
+		if (_use_transient_msaa(false, can_be_storage)) {
+			color_msaa_usage |= RD::TEXTURE_USAGE_TRANSIENT_BIT;
+		}
+		if (_use_transient_msaa(true, can_be_storage)) {
+			depth_msaa_usage |= RD::TEXTURE_USAGE_TRANSIENT_BIT;
+		}
+
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), color_msaa_usage, texture_samples, Size2i(), 0, 1, true, true);
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), depth_msaa_usage, texture_samples, Size2i(), 0, 1, true, true);
 	}
 
 	// VRS (note, our vrs object will only be set if VRS is supported)
