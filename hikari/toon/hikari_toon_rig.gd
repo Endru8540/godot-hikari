@@ -19,6 +19,10 @@ const SHADER_DIR := "res://hikari_toon/"
 @export var outlines := true
 @export var outline_width_pixels := 1.6
 @export var see_through_eyes := true
+## Put the character's meshes on Hikari's character shadow layer (project setting
+## rendering/hikari/shadows/character_shadow_layer), so it gets its own sharp sun shadow. Does nothing when the
+## setting is 0 or missing (stock Godot).
+@export var character_shadow := true
 
 static var _converted: Dictionary = {}
 static var _shaders: Dictionary = {}
@@ -31,6 +35,11 @@ var _faces: Array[GeometryInstance3D] = []
 func _ready() -> void:
 	var root := get_parent()
 	_convert(root)
+	if character_shadow:
+		var setting := "rendering/hikari/shadows/character_shadow_layer"
+		var layer: int = ProjectSettings.get_setting(setting, 0) if ProjectSettings.has_setting(setting) else 0
+		if layer > 0:
+			_add_layer(root, 1 << (layer - 1))
 	if _skeleton:
 		_head_index = _skeleton.find_bone(head_bone)
 	set_process(_head_index >= 0 and not _faces.is_empty())
@@ -46,6 +55,13 @@ func _process(_delta: float) -> void:
 		face.set_instance_shader_parameter(&"head_center", center)
 		face.set_instance_shader_parameter(&"head_forward", forward)
 		face.set_instance_shader_parameter(&"head_right", right)
+
+
+func _add_layer(node: Node, mask: int) -> void:
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers |= mask
+	for child in node.get_children():
+		_add_layer(child, mask)
 
 
 func _convert(node: Node) -> void:

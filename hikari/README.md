@@ -22,7 +22,7 @@ Base: Godot 4.8 RC (`master` at `300b860b`, 2026-12-09).
 | Transient MSAA buffers | Mobile, Hikari | Multisampled color and depth are created as transient attachments, so tile-based GPUs keep them in tile memory. |
 | Sparse blend shapes | Forward+, Mobile, Hikari | Per vertex, only the shapes that change it are stored. Readback rebuilds the exact dense data. |
 | Instanced batches (`HIKARI_INSTANCING`) | Hikari | Equal surfaces of different objects (same pipeline, material, geometry, cull mode) are drawn as instances of one draw call. 600 props: 598 draws become 35, identical image. |
-| Character shadow map | Hikari | Geometry on `rendering/hikari/shadows/character_shadow_layer` near the camera casts the sun's shadow into its own map (2048 px by default) fitted around the characters, instead of the cascades: sharp self-shadowing and ground shadows. |
+| Character shadow map | Hikari | Geometry on `rendering/hikari/shadows/character_shadow_layer` (HikariToonRig puts characters there) near the camera casts the sun's shadow into its own map (2048 px by default) fitted around the characters, instead of the cascades: sharp self-shadowing and ground shadows. |
 | Positional shadow budget (opt-in) | Hikari | `rendering/hikari/shadows/positional_shadow_updates_per_frame`: at most N lights get their shadow rendered again per frame, longest waiting first. |
 | Uncapped presentation on Android | All | V-Sync Disabled uses mailbox when immediate is missing; Swappy frame pacing only with V-Sync. |
 | GPU streaming steps | Forward+, Mobile, Hikari | Streamed textures copy resident mipmaps on the GPU. Dropping detail reads nothing from disk; adding detail reads only the new levels. |
