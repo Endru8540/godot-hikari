@@ -30,11 +30,163 @@
 
 #include "mesh_storage.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
 
 using namespace RendererRD;
+
+/* Hikari: sparse blend shapes.
+ *
+ * The dense layout stores, for each blend shape, a full copy of the 3D vertex data (positions, then normals/tangents),
+ * so memory is (shape count) x (vertex count) x (element size). Anime faces have 50-100+ shapes that each move
+ * a small fraction of the vertices, so most of that memory repeats the same value.
+ *
+ * The sparse layout (all values are uints, an "element" is K = position stride + normal/tangent stride uints):
+ *   [0, V * K)                canonical element of every vertex: the value most shapes have for it
+ *   [V * K, V * K + V + 1)    CSR offsets: entries of vertex v are [offsets[v], offsets[v + 1])
+ *   [V * K + V + 1, ...)      entries: shape index, then the K uints of the shape's element for that vertex
+ *
+ * Shapes whose element equals the canonical one are not stored. The skeleton shader adds the canonical element
+ * once, weighted by the sum of the weights of the shapes that were left out, so the result equals the dense sum
+ * (up to floating point rounding order). The layout stores raw values and never depends on the blend shape mode,
+ * so changing the mode needs no rebuild, and the dense data can be rebuilt exactly for readback.
+ */
+
+static _FORCE_INLINE_ void _blend_shape_read_element(const uint32_t *p_dense, uint32_t p_vertex_count, uint32_t p_position_stride, uint32_t p_normal_tangent_stride, uint32_t p_shape, uint32_t p_vertex, uint32_t *r_element) {
+	const uint32_t element_stride = p_position_stride + p_normal_tangent_stride;
+	const uint32_t *shape_base = p_dense + uint64_t(p_vertex_count) * p_shape * element_stride;
+	const uint32_t *position = shape_base + uint64_t(p_vertex) * p_position_stride;
+	const uint32_t *normal_tangent = shape_base + uint64_t(p_vertex_count) * p_position_stride + uint64_t(p_vertex) * p_normal_tangent_stride;
+	for (uint32_t k = 0; k < p_position_stride; k++) {
+		r_element[k] = position[k];
+	}
+	for (uint32_t k = 0; k < p_normal_tangent_stride; k++) {
+		r_element[p_position_stride + k] = normal_tangent[k];
+	}
+}
+
+// Returns true and fills r_sparse when the sparse layout is smaller than 3/4 of the dense one.
+static bool _blend_shapes_make_sparse(const Vector<uint8_t> &p_dense, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_stride, uint32_t &r_element_stride, Vector<uint8_t> &r_sparse) {
+	if (p_vertex_count == 0 || p_shape_count == 0) {
+		return false;
+	}
+	const uint64_t dense_uints = uint64_t(p_dense.size()) / sizeof(uint32_t);
+	if (dense_uints % (uint64_t(p_vertex_count) * p_shape_count) != 0) {
+		return false;
+	}
+	const uint32_t element_stride = uint32_t(dense_uints / (uint64_t(p_vertex_count) * p_shape_count));
+	if (element_stride <= p_normal_tangent_stride || element_stride > 16) {
+		return false;
+	}
+	const uint32_t position_stride = element_stride - p_normal_tangent_stride;
+	const uint32_t *dense = reinterpret_cast<const uint32_t *>(p_dense.ptr());
+
+	LocalVector<uint32_t> canonical;
+	canonical.resize(p_vertex_count * element_stride);
+	LocalVector<uint32_t> entry_counts;
+	entry_counts.resize(p_vertex_count);
+
+	uint32_t candidate[16];
+	uint32_t element[16];
+	uint64_t entry_total = 0;
+
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		// Boyer-Moore majority vote over the shapes picks the element most shapes share (the base vertex for
+		// normalized shapes, zero offsets for relative ones). Any choice is correct; a majority keeps it small.
+		uint32_t votes = 0;
+		for (uint32_t i = 0; i < p_shape_count; i++) {
+			_blend_shape_read_element(dense, p_vertex_count, position_stride, p_normal_tangent_stride, i, v, element);
+			if (votes == 0) {
+				memcpy(candidate, element, element_stride * sizeof(uint32_t));
+				votes = 1;
+			} else if (memcmp(candidate, element, element_stride * sizeof(uint32_t)) == 0) {
+				votes++;
+			} else {
+				votes--;
+			}
+		}
+		memcpy(&canonical[v * element_stride], candidate, element_stride * sizeof(uint32_t));
+
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < p_shape_count; i++) {
+			_blend_shape_read_element(dense, p_vertex_count, position_stride, p_normal_tangent_stride, i, v, element);
+			if (memcmp(candidate, element, element_stride * sizeof(uint32_t)) != 0) {
+				count++;
+			}
+		}
+		entry_counts[v] = count;
+		entry_total += count;
+	}
+
+	const uint64_t sparse_uints = uint64_t(p_vertex_count) * element_stride + (p_vertex_count + 1) + entry_total * (1 + element_stride);
+	if (sparse_uints * 4 >= dense_uints * 3 || sparse_uints * sizeof(uint32_t) > uint64_t(INT32_MAX)) {
+		return false; // Not worth it (dense shapes, or normalized shapes that move most vertices).
+	}
+
+	r_sparse.resize(sparse_uints * sizeof(uint32_t));
+	uint32_t *out = reinterpret_cast<uint32_t *>(r_sparse.ptrw());
+	memcpy(out, canonical.ptr(), canonical.size() * sizeof(uint32_t));
+
+	uint32_t *offsets = out + uint64_t(p_vertex_count) * element_stride;
+	uint32_t *entries = offsets + p_vertex_count + 1;
+	uint32_t entry_index = 0;
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		offsets[v] = entry_index;
+		const uint32_t *candidate_v = &canonical[v * element_stride];
+		// Shapes are written in ascending order so the shader sums them in the same order as the dense path.
+		for (uint32_t i = 0; i < p_shape_count; i++) {
+			_blend_shape_read_element(dense, p_vertex_count, position_stride, p_normal_tangent_stride, i, v, element);
+			if (memcmp(candidate_v, element, element_stride * sizeof(uint32_t)) != 0) {
+				uint32_t *entry = entries + uint64_t(entry_index) * (1 + element_stride);
+				entry[0] = i;
+				memcpy(entry + 1, element, element_stride * sizeof(uint32_t));
+				entry_index++;
+			}
+		}
+	}
+	offsets[p_vertex_count] = entry_index;
+
+	r_element_stride = element_stride;
+	return true;
+}
+
+// Rebuilds the exact dense layout from the sparse one (used when the surface data is read back).
+static Vector<uint8_t> _blend_shapes_make_dense(const Vector<uint8_t> &p_sparse, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_element_stride, uint32_t p_normal_tangent_stride) {
+	Vector<uint8_t> dense;
+	const uint32_t position_stride = p_element_stride - p_normal_tangent_stride;
+	const uint64_t header_uints = uint64_t(p_vertex_count) * p_element_stride + p_vertex_count + 1;
+	ERR_FAIL_COND_V(uint64_t(p_sparse.size()) < header_uints * sizeof(uint32_t), dense);
+
+	dense.resize(uint64_t(p_vertex_count) * p_shape_count * p_element_stride * sizeof(uint32_t));
+	uint32_t *out = reinterpret_cast<uint32_t *>(dense.ptrw());
+	const uint32_t *canonical = reinterpret_cast<const uint32_t *>(p_sparse.ptr());
+	const uint32_t *offsets = canonical + uint64_t(p_vertex_count) * p_element_stride;
+	const uint32_t *entries = offsets + p_vertex_count + 1;
+	const uint64_t entry_capacity = (uint64_t(p_sparse.size()) / sizeof(uint32_t) - header_uints) / (1 + p_element_stride);
+
+	auto write_element = [&](uint32_t p_shape, uint32_t p_vertex, const uint32_t *p_element) {
+		uint32_t *shape_base = out + uint64_t(p_vertex_count) * p_shape * p_element_stride;
+		uint32_t *position = shape_base + uint64_t(p_vertex) * position_stride;
+		uint32_t *normal_tangent = shape_base + uint64_t(p_vertex_count) * position_stride + uint64_t(p_vertex) * p_normal_tangent_stride;
+		memcpy(position, p_element, position_stride * sizeof(uint32_t));
+		memcpy(normal_tangent, p_element + position_stride, p_normal_tangent_stride * sizeof(uint32_t));
+	};
+
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		for (uint32_t i = 0; i < p_shape_count; i++) {
+			write_element(i, v, canonical + uint64_t(v) * p_element_stride);
+		}
+		ERR_FAIL_COND_V(offsets[v + 1] < offsets[v] || offsets[v + 1] > entry_capacity, Vector<uint8_t>());
+		for (uint32_t e = offsets[v]; e < offsets[v + 1]; e++) {
+			const uint32_t *entry = entries + uint64_t(e) * (1 + p_element_stride);
+			ERR_FAIL_COND_V(entry[0] >= p_shape_count, Vector<uint8_t>());
+			write_element(entry[0], v, entry + 1);
+		}
+	}
+	return dense;
+}
 
 MeshStorage *MeshStorage::singleton = nullptr;
 
@@ -445,8 +597,20 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	s->uv_scale = new_surface.uv_scale;
 
 	if (mesh->blend_shape_count > 0) {
-		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
-		s->blend_shape_buffer_size = new_surface.blend_shape_data.size();
+		Vector<uint8_t> sparse_data;
+		uint32_t element_stride = 0;
+		const bool is_2d = new_surface.format & RSE::ARRAY_FLAG_USE_2D_VERTICES;
+		const uint32_t normal_tangent_stride = ((new_surface.format & RSE::ARRAY_FORMAT_NORMAL) ? 1 : 0) + ((new_surface.format & RSE::ARRAY_FORMAT_TANGENT) ? 1 : 0);
+		if (!is_2d && GLOBAL_GET_CACHED(bool, "rendering/hikari/memory/sparse_blend_shapes") && _blend_shapes_make_sparse(new_surface.blend_shape_data, new_surface.vertex_count, mesh->blend_shape_count, normal_tangent_stride, element_stride, sparse_data)) {
+			s->blend_shapes_sparse = true;
+			s->blend_shape_element_stride = element_stride;
+			s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(sparse_data.size(), sparse_data);
+			s->blend_shape_buffer_size = sparse_data.size();
+			print_verbose(vformat("Hikari: sparse blend shapes, %d shapes x %d vertices: %d KiB instead of %d KiB.", mesh->blend_shape_count, new_surface.vertex_count, sparse_data.size() / 1024, new_surface.blend_shape_data.size() / 1024));
+		} else {
+			s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
+			s->blend_shape_buffer_size = new_surface.blend_shape_data.size();
+		}
 	}
 
 	if (use_as_storage) {
@@ -711,6 +875,10 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	if (s.blend_shape_buffer.is_valid()) {
 		sd.blend_shape_data = RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
+		if (s.blend_shapes_sparse) {
+			const uint32_t normal_tangent_stride = ((s.format & RSE::ARRAY_FORMAT_NORMAL) ? 1 : 0) + ((s.format & RSE::ARRAY_FORMAT_TANGENT) ? 1 : 0);
+			sd.blend_shape_data = _blend_shapes_make_dense(sd.blend_shape_data, s.vertex_count, mesh->blend_shape_count, s.blend_shape_element_stride, normal_tangent_stride);
+		}
 	}
 
 	return sd;
@@ -1077,7 +1245,12 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 		for (float &weight : mi->blend_weights) {
 			weight = 0;
 		}
-		mi->blend_weights_buffer = RD::get_singleton()->storage_buffer_create(sizeof(float) * mi->blend_weights.size(), mi->blend_weights.span().reinterpret<uint8_t>());
+		// Hikari: one extra float after the weights holds their thresholded sum, used by the sparse blend shape path.
+		LocalVector<float> initial_weights;
+		initial_weights.resize(mi->blend_weights.size() + 1);
+		memcpy(initial_weights.ptr(), mi->blend_weights.ptr(), mi->blend_weights.size() * sizeof(float));
+		initial_weights[mi->blend_weights.size()] = 0.0f;
+		mi->blend_weights_buffer = RD::get_singleton()->storage_buffer_create(sizeof(float) * initial_weights.size(), initial_weights.span().reinterpret<uint8_t>());
 		mi->weights_dirty = true;
 	}
 
@@ -1182,6 +1355,14 @@ void MeshStorage::update_mesh_instances() {
 
 		if (mi->blend_weights_buffer.is_valid()) {
 			RD::get_singleton()->buffer_update(mi->blend_weights_buffer, 0, mi->blend_weights.size() * sizeof(float), mi->blend_weights.ptr());
+			// Same threshold and summation order as the skeleton shader, so the sparse path matches the dense one.
+			float blend_total = 0.0f;
+			for (const float weight : mi->blend_weights) {
+				if (Math::abs(weight) > 0.0001f) {
+					blend_total += weight;
+				}
+			}
+			RD::get_singleton()->buffer_update(mi->blend_weights_buffer, mi->blend_weights.size() * sizeof(float), sizeof(float), &blend_total);
 		}
 		dirty_mesh_instance_weights.remove(&mi->weight_update_list);
 		mi->weights_dirty = false;
@@ -1275,7 +1456,7 @@ void MeshStorage::update_mesh_instances() {
 
 			push_constant.blend_shape_count = mi->mesh->blend_shape_count;
 			push_constant.normalized_blend_shapes = mi->mesh->blend_shape_mode == RSE::BLEND_SHAPE_MODE_NORMALIZED;
-			push_constant.pad1 = 0;
+			push_constant.sparse_blend_shapes = mi->mesh->surfaces[i]->blend_shapes_sparse ? 1 : 0;
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SkeletonShader::PushConstant));
 

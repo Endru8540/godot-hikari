@@ -50,7 +50,7 @@ layout(push_constant, std430) uniform Params {
 	uint blend_shape_count;
 	bool normalized_blend_shapes;
 	uint normal_tangent_stride;
-	uint pad1;
+	bool sparse_blend_shapes;
 
 	vec2 skeleton_transform_x;
 	vec2 skeleton_transform_y;
@@ -212,25 +212,72 @@ void main() {
 		vec3 blend_normal = vec3(0.0);
 		vec3 blend_tangent = vec3(0.0);
 
-		for (uint i = 0; i < params.blend_shape_count; i++) {
-			float w = blend_shape_weights.data[i];
-			if (abs(w) > 0.0001) {
-				uint base_offset = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + index * params.vertex_stride;
+		if (params.sparse_blend_shapes) {
+			// Hikari sparse layout (see _blend_shapes_make_sparse() in mesh_storage.cpp):
+			// canonical elements, then CSR offsets, then (shape index, element) entries.
+			uint element_stride = params.vertex_stride + params.normal_tangent_stride;
+			uint offsets_base = params.vertex_count * element_stride;
+			uint entries_base = offsets_base + params.vertex_count + 1;
+			uint entry_stride = 1 + element_stride;
 
-				blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1], src_blend_shapes.data[base_offset + 2])) * w;
+			float stored_total = 0.0;
+			uint entry_end = src_blend_shapes.data[offsets_base + index + 1];
+			for (uint e = src_blend_shapes.data[offsets_base + index]; e < entry_end; e++) {
+				uint entry = entries_base + e * entry_stride;
+				float w = blend_shape_weights.data[src_blend_shapes.data[entry]];
+				if (abs(w) > 0.0001) {
+					entry++;
+					blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[entry + 0], src_blend_shapes.data[entry + 1], src_blend_shapes.data[entry + 2])) * w;
+					entry += params.vertex_stride;
+					if (params.has_normal) {
+						blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[entry]) * w;
+						entry++;
+					}
+					if (params.has_tangent) {
+						blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[entry]).rgb * w;
+					}
+					stored_total += w;
+				}
+			}
 
-				uint base_normal = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
-
+			// Shapes that were not stored all have the canonical element for this vertex: add it once,
+			// weighted by the sum of their weights. The CPU writes the thresholded total of all weights
+			// right after the weights.
+			blend_total = blend_shape_weights.data[params.blend_shape_count];
+			float canonical_weight = blend_total - stored_total;
+			if (canonical_weight != 0.0) {
+				uint canonical = index * element_stride;
+				blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[canonical + 0], src_blend_shapes.data[canonical + 1], src_blend_shapes.data[canonical + 2])) * canonical_weight;
+				canonical += params.vertex_stride;
 				if (params.has_normal) {
-					blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[base_normal]) * w;
-					base_normal++;
+					blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[canonical]) * canonical_weight;
+					canonical++;
 				}
-
 				if (params.has_tangent) {
-					blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[base_normal]).rgb * w;
+					blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[canonical]).rgb * canonical_weight;
 				}
+			}
+		} else {
+			for (uint i = 0; i < params.blend_shape_count; i++) {
+				float w = blend_shape_weights.data[i];
+				if (abs(w) > 0.0001) {
+					uint base_offset = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + index * params.vertex_stride;
 
-				blend_total += w;
+					blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1], src_blend_shapes.data[base_offset + 2])) * w;
+
+					uint base_normal = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+
+					if (params.has_normal) {
+						blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[base_normal]) * w;
+						base_normal++;
+					}
+
+					if (params.has_tangent) {
+						blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[base_normal]).rgb * w;
+					}
+
+					blend_total += w;
+				}
 			}
 		}
 

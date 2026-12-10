@@ -138,6 +138,10 @@ private:
 
 			RID blend_shape_buffer;
 			uint32_t blend_shape_buffer_size = 0;
+			// Hikari: when true, blend_shape_buffer holds a per-vertex sparse layout instead of one full
+			// copy of the vertex data per blend shape. Only shapes that change a vertex are stored.
+			bool blend_shapes_sparse = false;
+			uint32_t blend_shape_element_stride = 0; // In uints: position stride + normal/tangent stride.
 
 			RID material;
 
@@ -295,7 +299,7 @@ private:
 			uint32_t blend_shape_count;
 			uint32_t normalized_blend_shapes;
 			uint32_t normal_tangent_stride;
-			uint32_t pad1;
+			uint32_t sparse_blend_shapes; // Hikari: blend shape buffer uses the sparse layout (see _blend_shapes_make_sparse()).
 			float skeleton_transform_x[2];
 			float skeleton_transform_y[2];
 
