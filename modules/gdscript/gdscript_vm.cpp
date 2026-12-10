@@ -36,6 +36,7 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "scene/scene_string_names.h"
 
 #ifdef DEBUG_ENABLED
 
@@ -462,6 +463,25 @@ void (*type_init_function_table[])(Variant *) = {
 #define METHOD_CALL_ON_NULL_VALUE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a null value."
 #define METHOD_CALL_ON_FREED_INSTANCE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a previously freed instance."
 
+#ifndef DEBUG_ENABLED
+// The script function a call on self resolves to, as GDScriptInstance::callp() finds it; nullptr when the call must
+// take the general path (a native method, or _ready(), which first runs the implicit ready of the scripts).
+GDScriptFunction *GDScriptFunction::_find_self_function(GDScriptInstance *p_instance, const StringName &p_method) {
+	if (unlikely(p_method == SceneStringName(_ready))) {
+		return nullptr;
+	}
+	for (GDScript *sptr = p_instance->script.ptr(); sptr; sptr = sptr->base.ptr()) {
+		if (likely(sptr->valid)) {
+			HashMap<StringName, GDScriptFunction *>::Iterator E = sptr->member_functions.find(p_method);
+			if (E) {
+				return E->value;
+			}
+		}
+	}
+	return nullptr;
+}
+#endif
+
 Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
 	GodotProfileZoneScript(this, source, name, name, _initial_line);
 
@@ -551,6 +571,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			}
 			// If types already match, don't call Variant::construct(). Constructors of some types
 			// (e.g. packed arrays) do copies, whereas they pass by reference when inside a Variant.
+			// The common case first, an argument of the declared built-in type (not a container, whose element
+			// types is_type() also checks): a plain type compare, without the call into is_type().
+			const Variant::Type arg_builtin_type = argument_types[i].builtin_type;
+			if (argument_types[i].kind == GDScriptDataType::BUILTIN && arg_builtin_type == p_args[i]->get_type() && arg_builtin_type != Variant::ARRAY && arg_builtin_type != Variant::DICTIONARY) {
+				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				continue;
+			}
 			if (argument_types[i].is_type(*p_args[i], false)) {
 				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
 				continue;
@@ -1922,9 +1949,24 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				Variant temp_ret;
 				Callable::CallError err;
+
+				// A call on self to a method of this script (or of a script it extends) goes straight to the function in
+				// release builds, skipping Variant::callp(), Object::callp() and GDScriptInstance::callp(), which only
+				// find that same function. Debug builds keep the full path for its checks (object lock, errors).
+				GDScriptFunction *self_callee = nullptr;
+#ifndef DEBUG_ENABLED
+				if (p_instance && base == &stack[ADDR_STACK_SELF]) {
+					self_callee = _find_self_function(p_instance, *methodname);
+				}
+#endif
+
 				if (call_ret) {
 					GET_INSTRUCTION_ARG(ret, argc + 1);
-					base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
+					if (self_callee) {
+						temp_ret = self_callee->call(p_instance, (const Variant **)argptrs, argc, err);
+					} else {
+						base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
+					}
 					*ret = temp_ret;
 #ifdef DEBUG_ENABLED
 					if (ret->get_type() == Variant::NIL) {
@@ -1959,7 +2001,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					}
 #endif
 				} else {
-					base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
+					if (self_callee) {
+						self_callee->call(p_instance, (const Variant **)argptrs, argc, err);
+					} else {
+						base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
+					}
 				}
 #ifdef DEBUG_ENABLED
 
