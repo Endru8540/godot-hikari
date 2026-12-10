@@ -692,8 +692,35 @@ public:
 	SpinLock visible_notifier_list_lock;
 	SelfList<InstanceVisibilityNotifierData>::List visible_notifier_list;
 
+	// Hikari: a far directional shadow cascade kept from an earlier frame (see directional_cascade_update_interval).
+	struct CachedShadowCascade {
+		bool valid = false;
+		uint64_t frame = 0;
+		uint64_t generation = 0;
+		int shadow_index = -1;
+		real_t texture_size = 0;
+		Basis light_basis;
+		// What the cascade was rendered with.
+		Projection projection;
+		Transform3D transform;
+		real_t zfar = 0;
+		real_t split = 0;
+		real_t shadow_texel_size = 0;
+		real_t bias_scale = 0;
+		real_t range_begin = 0;
+		Vector2 uv_scale;
+		// Light-space box whose casters were all rendered, and the receiver depth range the map covers.
+		real_t x_min = 0;
+		real_t x_max = 0;
+		real_t y_min = 0;
+		real_t y_max = 0;
+		real_t z_min = 0;
+		real_t z_max = 0;
+	};
+
 	struct InstanceLightData : public InstanceBaseData {
 		RID instance;
+		CachedShadowCascade cached_cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		uint64_t last_version;
 		List<Instance *>::Element *D; // directional light in scenario
 
@@ -1082,6 +1109,14 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
+	// Hikari: far directional cascades are re-rendered only every few frames while the view stays inside them.
+	static constexpr real_t DIRECTIONAL_CASCADE_CACHE_MARGIN = 0.15; // Extra radius of a kept cascade.
+	bool directional_cascade_cache_enabled = false;
+	uint32_t directional_cascade_update_interval = 1;
+	uint64_t directional_cascade_cache_generation = 1;
+	uint64_t directional_cascade_cache_frame = UINT64_MAX;
+	bool directional_cascade_cache_active = false; // For the current render.
+
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
@@ -1104,6 +1139,11 @@ public:
 				real_t bias_scale;
 				real_t range_begin;
 				Vector2 uv_scale;
+				// Hikari cascade cache: reuse the cascade rendered in an earlier frame (no culling, no rendering).
+				bool reuse = false;
+				// The cascade will be kept for later frames: render every caster in its box, not only those whose
+				// shadows reach the current view.
+				bool keep_all_casters = false;
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;

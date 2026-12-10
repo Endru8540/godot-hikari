@@ -35,6 +35,7 @@
 #include "core/math/geometry_3d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -44,9 +45,6 @@
 #endif
 
 //#define DEBUG_CULL_TIME
-#ifdef DEBUG_CULL_TIME
-#include "core/os/os.h"
-#endif
 
 /* HALTON SEQUENCE */
 
@@ -2227,8 +2225,19 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	cull.shadows[p_shadow_index].light_instance = light->instance;
 	cull.shadows[p_shadow_index].caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
 
+	const Basis light_basis = light_transform.basis;
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+
 	for (int i = 0; i < splits; i++) {
 		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
+
+		// Hikari cascade cache: the far half of the cascades is re-rendered only every few frames (the farthest every
+		// `interval` frames, the one before every interval / 2...), while the view stays inside what was rendered.
+		// Far shadows of moving objects may lag by that many frames; near cascades are always fresh.
+		const bool cacheable = directional_cascade_cache_active && splits > 1 && i >= splits / 2;
+		const uint32_t cascade_interval = MAX(1u, directional_cascade_update_interval >> uint32_t(splits - 1 - i));
+		cull.shadows[p_shadow_index].cascades[i].reuse = false;
+		cull.shadows[p_shadow_index].cascades[i].keep_all_casters = false;
 
 		// setup a camera matrix for that range!
 		Projection camera_matrix;
@@ -2327,6 +2336,10 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			}
 
 			radius *= texture_size / (texture_size - 2.0); //add a texel by each side
+			if (cacheable) {
+				// Room for the view to move before the kept cascade has to be rendered again.
+				radius *= 1.0 + DIRECTIONAL_CASCADE_CACHE_MARGIN;
+			}
 
 			z_min_cam = z_vec.dot(center) - radius;
 
@@ -2359,19 +2372,44 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		Vector<Plane> light_frustum_planes;
 		light_frustum_planes.resize(6);
 
+		// A kept cascade must hold the casters of its whole box, since later views may need any of them.
+		const real_t cull_x_min = cacheable ? x_min_cam : x_min;
+		const real_t cull_x_max = cacheable ? x_max_cam : x_max;
+		const real_t cull_y_min = cacheable ? y_min_cam : y_min;
+		const real_t cull_y_max = cacheable ? y_max_cam : y_max;
+
 		//right/left
-		light_frustum_planes.write[0] = Plane(x_vec, x_max);
-		light_frustum_planes.write[1] = Plane(-x_vec, -x_min);
+		light_frustum_planes.write[0] = Plane(x_vec, cull_x_max);
+		light_frustum_planes.write[1] = Plane(-x_vec, -cull_x_min);
 		//top/bottom
-		light_frustum_planes.write[2] = Plane(y_vec, y_max);
-		light_frustum_planes.write[3] = Plane(-y_vec, -y_min);
+		light_frustum_planes.write[2] = Plane(y_vec, cull_y_max);
+		light_frustum_planes.write[3] = Plane(-y_vec, -cull_y_min);
 		//near/far
 		light_frustum_planes.write[4] = Plane(z_vec, z_max + 1e6);
 		light_frustum_planes.write[5] = Plane(-z_vec, -z_min); // z_min is ok, since casters further than far-light plane are not needed
 
 		// a pre pass will need to be needed to determine the actual z-near to be used
 
+		const real_t receiver_z_max = z_max; // Farthest receiver toward the light, before z_max becomes the map's near plane.
 		z_max = z_vec.dot(center) + radius + pancake_size;
+
+		if (cacheable) {
+			CachedShadowCascade &cached = light->cached_cascades[i];
+			const bool inside = x_min >= cached.x_min && x_max <= cached.x_max && y_min >= cached.y_min && y_max <= cached.y_max && z_min >= cached.z_min && receiver_z_max <= cached.z_max;
+			if (cached.valid && cached.generation == directional_cascade_cache_generation && cached.shadow_index == p_shadow_index && cached.texture_size == texture_size && cached.light_basis.is_equal_approx(light_basis) && frame - cached.frame < cascade_interval && inside) {
+				Cull::Shadow::Cascade &cascade = cull.shadows[p_shadow_index].cascades[i];
+				cascade.reuse = true;
+				cascade.projection = cached.projection;
+				cascade.transform = cached.transform;
+				cascade.zfar = cached.zfar;
+				cascade.split = cached.split;
+				cascade.shadow_texel_size = cached.shadow_texel_size;
+				cascade.bias_scale = cached.bias_scale;
+				cascade.range_begin = cached.range_begin;
+				cascade.uv_scale = cached.uv_scale;
+				continue;
+			}
+		}
 
 		{
 			Projection ortho_camera;
@@ -2395,6 +2433,32 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].bias_scale = (z_max - z_min_cam);
 			cull.shadows[p_shadow_index].cascades[i].range_begin = z_max - z_vec.dot(p_cam_transform.origin);
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
+
+			CachedShadowCascade &cached = light->cached_cascades[i];
+			cached.valid = cacheable;
+			if (cacheable) {
+				const Cull::Shadow::Cascade &cascade = cull.shadows[p_shadow_index].cascades[i];
+				cull.shadows[p_shadow_index].cascades[i].keep_all_casters = true;
+				cached.frame = frame;
+				cached.generation = directional_cascade_cache_generation;
+				cached.shadow_index = p_shadow_index;
+				cached.texture_size = texture_size;
+				cached.light_basis = light_basis;
+				cached.projection = cascade.projection;
+				cached.transform = cascade.transform;
+				cached.zfar = cascade.zfar;
+				cached.split = cascade.split;
+				cached.shadow_texel_size = cascade.shadow_texel_size;
+				cached.bias_scale = cascade.bias_scale;
+				cached.range_begin = cascade.range_begin;
+				cached.uv_scale = cascade.uv_scale;
+				cached.x_min = x_min_cam;
+				cached.x_max = x_max_cam;
+				cached.y_min = y_min_cam;
+				cached.y_max = y_max_cam;
+				cached.z_min = z_min;
+				cached.z_max = z_max - pancake_size;
+			}
 		}
 	}
 }
@@ -3266,7 +3330,11 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
-					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
+					const Cull::Shadow::Cascade &cascade = cull_data.cull->shadows[j].cascades[k];
+					if (cascade.reuse) {
+						continue; // Kept from an earlier frame: nothing to render.
+					}
+					if (!cascade.keep_all_casters && !light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}
 					if (IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum) && VIS_CHECK) {
@@ -3411,6 +3479,19 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
 
+		directional_cascade_cache_active = false;
+		if (directional_cascade_cache_enabled && !lights_with_shadow.is_empty()) {
+			const uint64_t frame = RSG::rasterizer->get_frame_number();
+			if (frame == directional_cascade_cache_frame) {
+				// A second render this frame (another viewport, a reflection probe) draws into the same directional
+				// shadow atlas, so nothing kept there can be trusted: render everything, and drop the kept cascades.
+				directional_cascade_cache_generation++;
+			} else {
+				directional_cascade_cache_frame = frame;
+				directional_cascade_cache_active = true;
+			}
+		}
+
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
 			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
 		}
@@ -3510,8 +3591,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
-				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
-					continue;
+				if (c.reuse || max_shadows_used == MAX_UPDATE_SHADOWS) {
+					continue; // A reused cascade is still in the directional shadow atlas.
 				}
 				render_shadow_data[max_shadows_used].light = cull.shadows[i].light_instance;
 				render_shadow_data[max_shadows_used].pass = j;
@@ -4542,6 +4623,9 @@ RendererSceneCull::RendererSceneCull() {
 
 	indexer_update_iterations = GLOBAL_GET("rendering/limits/spatial_indexer/update_iterations_per_frame");
 	thread_cull_threshold = GLOBAL_GET("rendering/limits/spatial_indexer/threaded_cull_minimum_instances");
+	directional_cascade_update_interval = MAX(1, int(GLOBAL_GET("rendering/hikari/shadows/directional_cascade_update_interval")));
+	// The renderer must clear each cascade's region instead of the whole atlas, which Hikari does.
+	directional_cascade_cache_enabled = directional_cascade_update_interval > 1 && OS::get_singleton()->get_current_rendering_method() == "hikari";
 	thread_cull_threshold = MAX(thread_cull_threshold, (uint32_t)WorkerThreadPool::get_singleton()->get_thread_count()); //make sure there is at least one thread per CPU
 	RendererSceneOcclusionCull::HZBuffer::occlusion_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
 
