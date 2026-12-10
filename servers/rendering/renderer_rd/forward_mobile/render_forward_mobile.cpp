@@ -999,11 +999,12 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	}
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 
-	_fill_instance_data(RENDER_LIST_OPAQUE);
-	_fill_instance_data(RENDER_LIST_ALPHA);
+	uint32_t draw_calls = _fill_instance_data(RENDER_LIST_OPAQUE);
+	draw_calls += _fill_instance_data(RENDER_LIST_ALPHA);
 
 	if (p_render_data->render_info) {
-		p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] = p_render_data->instances->size();
+		// Draw calls of the color pass: one per surface, or per batch of equal surfaces with Hikari.
+		p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] = draw_calls;
 		p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] = p_render_data->instances->size();
 	}
 
@@ -1711,7 +1712,10 @@ void RenderForwardMobile::_render_shadow_append(RID p_framebuffer, const PagedAr
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, true);
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
 	render_list[RENDER_LIST_SECONDARY].sort_by_key_range(render_list_from, render_list_size);
-	_fill_instance_data(RENDER_LIST_SECONDARY, render_list_from, render_list_size, false);
+	const uint32_t shadow_draw_calls = _fill_instance_data(RENDER_LIST_SECONDARY, render_list_from, render_list_size, false);
+	if (p_render_info) {
+		p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] = shadow_draw_calls;
+	}
 
 	{
 		//regular forward for now
@@ -2149,7 +2153,7 @@ void RenderForwardMobile::SceneState::grow_instance_buffer(RenderListType p_rend
 	}
 }
 
-void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
+uint32_t RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
@@ -2164,6 +2168,9 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
 		p_offset = 0u;
 		scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
 	}
+	uint32_t draw_calls = 0;
+	uint32_t repeats = 0;
+	const GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	for (uint32_t i = 0; i < element_total; i++) {
 		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
 		GeometryInstanceForwardMobile *inst = surface->owner;
@@ -2230,13 +2237,46 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
 
 		RenderElementInfo &element_info = rl->element_info[p_offset + i];
 
-		// Sets lod_index, uses_lightmap, and uses_lightmap_specular at once.
+		// Sets lod_index, uses_lightmap, and uses_lightmap_specular at once (and clears repeat).
 		element_info.value = uint32_t(surface->sort.sort_key1 & 0x3FF);
+
+		// Hikari: equal surfaces of consecutive elements are drawn as instances of one draw call. The instance data is
+		// per element already, and lights are per scene rather than per object, so only what selects the pipeline,
+		// the material, the geometry and the cull mode has to match.
+		const bool can_batch = hikari && inst->instance_count == 1 && !(inst->flags_cache & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) && !inst->mesh_instance.is_valid() && surface->primitive != RSE::PRIMITIVE_POINTS;
+		if (can_batch && prev_surface != nullptr && repeats < RenderElementInfo::MAX_REPEATS && _can_batch_surfaces(prev_surface, surface)) {
+			repeats++;
+		} else {
+			if (repeats > 1) {
+				for (uint32_t j = 1; j <= repeats; j++) {
+					rl->element_info[p_offset + i - j].repeat = j;
+				}
+			}
+			repeats = 1;
+			draw_calls++;
+		}
+		prev_surface = can_batch ? surface : nullptr;
+	}
+
+	if (repeats > 1) {
+		for (uint32_t j = 1; j <= repeats; j++) {
+			rl->element_info[p_offset + element_total - j].repeat = j;
+		}
 	}
 
 	if (p_update_buffer && element_total > 0u) {
 		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u));
 	}
+	return draw_calls;
+}
+
+bool RenderForwardMobile::_can_batch_surfaces(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b) {
+	const GeometryInstanceForwardMobile *a = p_a->owner;
+	const GeometryInstanceForwardMobile *b = p_b->owner;
+	return p_a->sort.sort_key1 == p_b->sort.sort_key1 && p_a->sort.sort_key2 == p_b->sort.sort_key2 && a->mirror == b->mirror &&
+			a->use_projector == b->use_projector && a->use_soft_shadow == b->use_soft_shadow &&
+			SceneShaderForwardMobile::shader_count_for(a->reflection_probe_count) == SceneShaderForwardMobile::shader_count_for(b->reflection_probe_count) &&
+			(a->decals_count > 0) == (b->decals_count > 0);
 }
 
 _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primitive, uint32_t p_indices) {
@@ -2768,6 +2808,13 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 			if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
 				instance_count /= surf->owner->trail_steps;
 			}
+			// Hikari batches: this element and the next repeat - 1 are equal and drawn as instances (the shader adds
+			// the instance index to base_index). Never past the end of this range: another list may draw the rest.
+			uint32_t batched = 1;
+			if (element_info.repeat > 1) {
+				batched = MIN(uint32_t(element_info.repeat), p_to_element - i);
+				instance_count = batched;
+			}
 
 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
 
@@ -2781,6 +2828,7 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 			} else {
 				RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
 			}
+			i += batched - 1; // Skip the elements drawn as instances.
 		}
 	}
 
@@ -3692,6 +3740,8 @@ RenderForwardMobile::RenderForwardMobile() {
 		} else {
 			print_verbose("Hikari: subgroup operations unavailable, light masks are walked per fragment.");
 		}
+		// Equal surfaces of different objects are drawn as instances of one draw call.
+		defines += "\n#define HIKARI_INSTANCING\n";
 	}
 
 	bool force_vertex_shading = GLOBAL_GET("rendering/shading/overrides/force_vertex_shading");

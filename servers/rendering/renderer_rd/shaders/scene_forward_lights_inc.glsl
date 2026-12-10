@@ -130,7 +130,7 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 			vec4(0.0, 0.0, 0.0, 1.0)));
 
 #ifdef USING_MOBILE_RENDERER
-	uint instance_index = draw_call.instance_index;
+	uint instance_index = draw_instance_index;
 #else
 	uint instance_index = instance_index_interp;
 #endif
@@ -1161,7 +1161,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec4(0.0, 0.0, 0.0, 1.0)));
 
 #ifdef USING_MOBILE_RENDERER
-	uint instance_index = draw_call.instance_index;
+	uint instance_index = draw_instance_index;
 #else
 	uint instance_index = instance_index_interp;
 #endif

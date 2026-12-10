@@ -189,7 +189,9 @@ private:
 
 	void _update_render_base_uniform_set();
 
-	void _fill_instance_data(RenderListType p_render_list, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
+	static bool _can_batch_surfaces(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b);
+	// Returns the number of draw calls the elements take (fewer than elements when Hikari batches equal ones).
+	uint32_t _fill_instance_data(RenderListType p_render_list, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_append = false);
 
 	void _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_pancake_shadows = false);
@@ -419,10 +421,12 @@ private:
 				uint32_t lod_index : 8;
 				uint32_t uses_lightmap : 1;
 				uint32_t uses_lightmap_specular : 1;
-				uint32_t reserved : 22;
+				// Hikari: number of consecutive equal elements drawn with this one as instances (0 or 1: alone).
+				uint32_t repeat : 22;
 			};
 			uint32_t value;
 		};
+		enum { MAX_REPEATS = (1 << 22) - 1 };
 	};
 
 	static_assert(std::is_trivially_destructible_v<RenderElementInfo>);

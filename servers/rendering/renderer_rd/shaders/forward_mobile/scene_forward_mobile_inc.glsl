@@ -32,6 +32,10 @@ layout(push_constant, std430) uniform DrawCall {
 }
 draw_call;
 
+// Index of this object's instance data. It is draw_call.instance_index, plus the instance index when Hikari draws
+// equal surfaces of several objects as instances of one draw call. Set at the start of each stage's main().
+uint draw_instance_index;
+
 /* Specialization Constants */
 
 #ifdef UBERSHADER
