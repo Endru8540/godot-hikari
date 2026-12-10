@@ -695,6 +695,9 @@ public:
 	struct InstanceLightData : public InstanceBaseData {
 		RID instance;
 		uint64_t last_version;
+		// Hikari positional shadow budget: frame of the last shadow update, and whether this frame's update waits.
+		uint64_t last_shadow_update_frame = 0;
+		bool shadow_update_deferred = false;
 		List<Instance *>::Element *D; // directional light in scenario
 
 		bool uses_projector = false;
@@ -1081,6 +1084,11 @@ public:
 	_FORCE_INLINE_ void _update_dirty_instance(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
+
+	// Hikari: at most this many positional lights get their shadow rendered again per frame (0: no limit). Lights
+	// whose shadow waited longest go first; the others keep last frame's shadow.
+	uint32_t positional_shadow_update_budget = 0;
+	LocalVector<InstanceLightData *> positional_shadow_candidates;
 
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
 

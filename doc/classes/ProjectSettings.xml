@@ -3119,6 +3119,9 @@
 			If [code]true[/code], streamed textures change their mipmap chain on the GPU: when detail drops, the remaining levels are copied from the resident texture without any disk access, and when detail rises, only the new levels are read from disk and uploaded. If [code]false[/code], every change reloads and uploads the whole chain from disk.
 			[b]Note:[/b] Textures whose format has to be converted for the GPU always use the full reload.
 		</member>
+		<member name="rendering/hikari/shadows/positional_shadow_updates_per_frame" type="int" setter="" getter="" default="0">
+			Hikari only. At most this many omni, spot and area lights get their shadow rendered again per frame. When more shadows need an update (for example, because animated characters move near many shadowed lights), the ones that waited longest go first and the others keep their previous shadow for a frame or a few. A light that needs a new place in the shadow atlas is always rendered. A deferred shadow lags behind moving objects, which can show as flicker in their self-shadowing, so the default is [code]0[/code] (no limit); a value such as [code]4[/code] suits scenes with many shadowed lights around animated characters.
+		</member>
 		<member name="rendering/hikari/memory/sparse_blend_shapes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], blend shapes of 3D meshes are stored on the GPU in a sparse layout: for each vertex, only the shapes that change it are kept. Meshes with many shapes that each move a small part of the mesh (such as facial expressions) use much less video memory. The layout is only used when it is smaller than 75% of the dense one, and the rendered result is the same.
 			[b]Note:[/b] This setting is only effective with the RenderingDevice-based rendering methods (Forward+, Mobile and Hikari).

@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+
+config/name="Hikari shadow budget test"
+
+[rendering]
+
+renderer/rendering_method="hikari"
