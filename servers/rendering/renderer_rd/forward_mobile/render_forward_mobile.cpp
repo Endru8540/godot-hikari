@@ -3759,6 +3759,7 @@ RenderForwardMobile::RenderForwardMobile() {
 	hikari = OS::get_singleton()->get_current_rendering_method() == "hikari";
 	if (hikari) {
 		hikari_light_binner = memnew(HikariLightBinner);
+		hikari_light_binner->set_tile_size(GLOBAL_GET("rendering/hikari/lights/tile_size"));
 		hikari_batching = OS::get_singleton()->get_environment("HIKARI_DEBUG_NO_BATCH") != "1";
 		print_verbose("Hikari: z-binned light culling enabled.");
 	}

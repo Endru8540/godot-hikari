@@ -3115,6 +3115,9 @@
 			The VoxelGI quality to use. High quality leads to more precise lighting and better reflections, but is slower to render. This setting does not affect the baked data and doesn't require baking the [VoxelGI] again to apply.
 			[b]Note:[/b] This property is only read when the project starts. To control VoxelGI quality at runtime, call [method RenderingServer.voxel_gi_set_quality] instead.
 		</member>
+		<member name="rendering/hikari/lights/tile_size" type="int" setter="" getter="" default="32">
+			Hikari only. Size in pixels of the screen tiles that positional lights are culled into, in the 3D render resolution: [code]8[/code], [code]16[/code], [code]32[/code] or [code]64[/code]. Smaller tiles fit each pixel's light list more tightly, which saves shading work where many lights overlap, but cost more CPU time to fill and more memory. With a 3D render scale below 1, each tile covers more of the screen.
+		</member>
 		<member name="rendering/hikari/memory/gpu_texture_streaming" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], streamed textures change their mipmap chain on the GPU: when detail drops, the remaining levels are copied from the resident texture without any disk access, and when detail rises, only the new levels are read from disk and uploaded. If [code]false[/code], every change reloads and uploads the whole chain from disk.
 			[b]Note:[/b] Textures whose format has to be converted for the GPU always use the full reload.

@@ -90,6 +90,9 @@ public:
 	HikariLightBinner();
 	~HikariLightBinner();
 
+	// Tile edge in pixels: 8, 16, 32 or 64 (other values round to the nearest of these).
+	void set_tile_size(int p_size) { tile_shift = p_size <= 11 ? 3 : (p_size <= 23 ? 4 : (p_size <= 47 ? 5 : 6)); }
+
 	// Builds the bins and masks for the lights LightStorage holds for the current camera, and uploads them.
 	// p_projection is the camera projection as the shaders use it (including the Y flip of the render target),
 	// p_screen_size the internal render size in pixels.
