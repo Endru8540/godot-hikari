@@ -22,7 +22,6 @@ Base: Godot 4.8 RC (`master` at `300b860b`, 2026-12-09).
 | Transient MSAA buffers | Mobile, Hikari | Multisampled color and depth are created as transient attachments, so tile-based GPUs keep them in tile memory. |
 | Sparse blend shapes | Forward+, Mobile, Hikari | Per vertex, only the shapes that change it are stored. Readback rebuilds the exact dense data. |
 | Instanced batches (`HIKARI_INSTANCING`) | Hikari | Equal surfaces of different objects (same pipeline, material, geometry, cull mode) are drawn as instances of one draw call. 600 props: 598 draws become 35, identical image. |
-| Directional cascade cache | Hikari | The far half of the sun's cascades is rendered again only every few frames (`rendering/hikari/shadows/directional_cascade_update_interval`, default 4) while the view stays inside what was rendered. Each cascade region is cleared on its own instead of the whole atlas. |
 | Uncapped presentation on Android | All | V-Sync Disabled uses mailbox when immediate is missing; Swappy frame pacing only with V-Sync. |
 | GPU streaming steps | Forward+, Mobile, Hikari | Streamed textures copy resident mipmaps on the GPU. Dropping detail reads nothing from disk; adding detail reads only the new levels. |
 

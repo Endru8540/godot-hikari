@@ -3119,9 +3119,6 @@
 			If [code]true[/code], streamed textures change their mipmap chain on the GPU: when detail drops, the remaining levels are copied from the resident texture without any disk access, and when detail rises, only the new levels are read from disk and uploaded. If [code]false[/code], every change reloads and uploads the whole chain from disk.
 			[b]Note:[/b] Textures whose format has to be converted for the GPU always use the full reload.
 		</member>
-		<member name="rendering/hikari/shadows/directional_cascade_update_interval" type="int" setter="" getter="" default="4">
-			Hikari only. The far half of a [DirectionalLight3D]'s shadow cascades is rendered again only every few frames while the view stays inside what was rendered: the farthest cascade every [code]interval[/code] frames, the one before it every [code]interval / 2[/code] frames. The near cascades are rendered every frame. Kept cascades cover a 15% larger area to leave room for the camera to move, and the shadows of moving objects in them may lag by up to [code]interval[/code] frames. Set to [code]1[/code] to render every cascade every frame. Caching is turned off for a frame in which several viewports or reflection probes render directional shadows.
-		</member>
 		<member name="rendering/hikari/memory/sparse_blend_shapes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], blend shapes of 3D meshes are stored on the GPU in a sparse layout: for each vertex, only the shapes that change it are kept. Meshes with many shapes that each move a small part of the mesh (such as facial expressions) use much less video memory. The layout is only used when it is smaller than 75% of the dense one, and the rendered result is the same.
 			[b]Note:[/b] This setting is only effective with the RenderingDevice-based rendering methods (Forward+, Mobile and Hikari).
