@@ -469,44 +469,44 @@ hikari_light_bins;
 #define HIKARI_LIGHT_SPOT 1
 #define HIKARI_LIGHT_AREA 2
 
-// Finds the candidate lights of one type for a fragment: the index range of its z-bin and the start of its tile's
-// bit mask. Returns false when no light of that type can reach it.
-// p_pixel: framebuffer position in pixels, p_view_depth: positive distance along the view axis.
-bool hikari_light_range(uint p_type, vec2 p_pixel, float p_view_depth, out uint r_mask_base, out uint r_item_min, out uint r_item_max) {
-	r_mask_base = 0u;
-	r_item_min = 1u;
-	r_item_max = 0u;
+// Number of 32-bit mask words per tile and per z-bin for one light type (0 when the scene has no such light).
+// The light count specialization constants say whether the scene has lights of a type; when it has none, the
+// constant 0 lets the compiler remove the whole light walk.
+bool hikari_light_type_enabled(uint p_type) {
+	return (p_type == HIKARI_LIGHT_OMNI ? sc_omni_lights(1u) : (p_type == HIKARI_LIGHT_SPOT ? sc_spot_lights(1u) : sc_area_lights(1u))) != 0u;
+}
 
-	uint words = hikari_light_bins.data[HIKARI_HEADER_MASK_WORDS + p_type];
-	uint bin_count = hikari_light_bins.data[HIKARI_HEADER_ZBIN_COUNT];
-	if (words == 0u || bin_count == 0u) {
+uint hikari_light_word_count(uint p_type) {
+	return hikari_light_type_enabled(p_type) ? hikari_light_bins.data[HIKARI_HEADER_MASK_WORDS + p_type] : 0u;
+}
+
+// Finds the z-bin and tile masks of one light type for a fragment. Returns false when no light of that type can
+// reach it. p_pixel: framebuffer position in pixels, p_view_depth: positive distance along the view axis.
+bool hikari_light_find(uint p_type, vec2 p_pixel, float p_view_depth, out uint r_zbin_base, out uint r_tile_base) {
+	r_zbin_base = 0u;
+	r_tile_base = 0u;
+
+	uint words = hikari_light_word_count(p_type);
+	if (words == 0u) {
 		return false; // No lights of this type.
 	}
 
 	float bin_f = p_view_depth * uintBitsToFloat(hikari_light_bins.data[HIKARI_HEADER_ZBIN_SCALE]);
-	if (!(bin_f >= 0.0 && bin_f < float(bin_count))) {
+	if (!(bin_f >= 0.0 && bin_f < float(hikari_light_bins.data[HIKARI_HEADER_ZBIN_COUNT]))) {
 		return false; // Beyond the reach of every light.
 	}
-	uint bin = hikari_light_bins.data[hikari_light_bins.data[HIKARI_HEADER_ZBIN_OFFSET + p_type] + uint(bin_f)];
-	r_item_min = bin & 0xFFFFu;
-	r_item_max = bin >> 16u;
-	if (r_item_min > r_item_max) {
-		return false; // Empty bin.
-	}
+	r_zbin_base = hikari_light_bins.data[HIKARI_HEADER_ZBIN_OFFSET + p_type] + uint(bin_f) * words;
 
 	uint shift = hikari_light_bins.data[HIKARI_HEADER_TILE_SHIFT];
 	uvec2 tile_count = uvec2(hikari_light_bins.data[HIKARI_HEADER_TILE_COUNT_X], hikari_light_bins.data[HIKARI_HEADER_TILE_COUNT_Y]);
 	uvec2 tile = min(uvec2(max(p_pixel, vec2(0.0))) >> shift, tile_count - uvec2(1u));
-	r_mask_base = hikari_light_bins.data[HIKARI_HEADER_MASK_OFFSET + p_type] + (tile.y * tile_count.x + tile.x) * words;
+	r_tile_base = hikari_light_bins.data[HIKARI_HEADER_MASK_OFFSET + p_type] + (tile.y * tile_count.x + tile.x) * words;
 	return true;
 }
 
-// Bits of one mask word of the tile, restricted to the z-bin's index range.
-uint hikari_light_mask(uint p_mask_base, uint p_word, uint p_item_min, uint p_item_max) {
-	uint first = p_word * 32u;
-	uint lo = max(p_item_min, first) - first;
-	uint hi = min(p_item_max, first + 31u) - first;
-	return hikari_light_bins.data[p_mask_base + p_word] & (0xFFFFFFFFu >> (31u - hi)) & (0xFFFFFFFFu << lo);
+// Lights of one mask word that reach both the fragment's depth slice and its screen tile.
+uint hikari_light_word(uint p_zbin_base, uint p_tile_base, uint p_word) {
+	return hikari_light_bins.data[p_zbin_base + p_word] & hikari_light_bins.data[p_tile_base + p_word];
 }
 
 // Per-object lists are culled on the CPU; bins are not, so they check the light's cull mask and bake mode here.

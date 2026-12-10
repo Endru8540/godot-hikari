@@ -41,16 +41,21 @@ class LightStorage;
 // Hikari light culling: z-binning + screen tile bit masks (Drobot, "Improved Culling for Tiled and Clustered
 // Rendering", SIGGRAPH 2017).
 //
-// Every frame the visible omni, spot and area lights (already sorted by distance in LightStorage) are:
-//  - binned along view depth: each z-bin stores the lowest and highest light index that overlaps it,
-//  - rasterized conservatively into screen tiles: each tile stores one bit per light.
-// A fragment reads the index range of its z-bin and the bit mask of its tile, and walks only the set bits inside
-// that range. This replaces the Mobile renderer's 8-lights-per-object lists: there is no per-object limit, no
-// per-object light pairing on the CPU and no pipeline variants per light count.
+// Every frame the visible omni, spot and area lights are:
+//  - binned along view depth: each z-bin stores one bit per light whose depth range overlaps it,
+//  - rasterized conservatively into screen tiles: each tile stores one bit per light, from the exact screen bounds
+//    of the light's sphere clipped to the near plane (Mara and McGuire, "2D Polyhedral Bounds of a Clipped,
+//    Perspective-Projected 3D Sphere", JCGT 2013).
+// A fragment ANDs the mask of its z-bin with the mask of its tile and walks only the set bits. The result is as
+// selective as a froxel grid (a light must reach both the fragment's depth slice and its tile) but costs
+// bins + tiles masks instead of bins x tiles, and needs no light sorting. Drobot's original stores an index range
+// per bin, which only culls well when lights are sorted by view depth.
+// This replaces the Mobile renderer's 8-lights-per-object lists: there is no per-object limit, no per-object light
+// pairing on the CPU and no pipeline variants per light count.
 //
 // All data lives in one storage buffer (set 1, binding 26 of the mobile scene shader). Layout, in uints:
 //   [0, HEADER_SIZE)     header, see the HEADER_* offsets below
-//   z-bins               one uint per bin and light type: min index | (max index << 16), empty bins are 0x0000FFFF
+//   z-bin masks          per light type, per bin: `words` uints (one bit per light)
 //   tile masks           per light type, per tile: `words` uints (one bit per light)
 class HikariLightBinner {
 public:
@@ -73,8 +78,7 @@ public:
 		HEADER_SIZE = 16,
 	};
 
-	static constexpr uint32_t ZBIN_COUNT = 1024;
-	static constexpr uint32_t EMPTY_BIN = 0x0000FFFF;
+	static constexpr uint32_t ZBIN_COUNT = 256;
 
 	struct Stats {
 		uint32_t light_count[LIGHT_TYPE_MAX] = {};

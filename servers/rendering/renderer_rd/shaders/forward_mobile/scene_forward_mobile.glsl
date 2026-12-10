@@ -542,22 +542,15 @@ void vertex_shader(in vec3 vertex,
 	vec2 light_list_pixel = (light_list_clip.xy / max(light_list_clip.w, 1e-6) * 0.5 + 0.5) * read_viewport_size;
 
 	if (sc_use_hikari_light_bins()) {
-		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
-		uint omni_mask_base;
-		uint omni_item_min;
-		uint omni_item_max;
-		bool omni_found = hikari_light_range(HIKARI_LIGHT_OMNI, light_list_pixel, -vertex.z, omni_mask_base, omni_item_min, omni_item_max);
-		uint omni_word_first = omni_found ? (omni_item_min >> 5u) : 0xFFFFFFFFu;
-		uint omni_word_end = omni_found ? ((omni_item_max >> 5u) + 1u) : 0u;
-#ifdef HIKARI_SUBGROUPS
-		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
-		// subgroup and light data is loaded once per subgroup (as Forward+ does).
-		omni_word_first = subgroupMin(omni_word_first);
-		omni_word_end = subgroupMax(omni_word_end);
-#endif
-		for (uint omni_word = omni_word_first; omni_word < omni_word_end; omni_word++) {
-			bool omni_word_in_range = omni_found && (omni_word << 5u) <= omni_item_max && ((omni_word << 5u) | 31u) >= omni_item_min;
-			uint omni_own_mask = omni_word_in_range ? hikari_light_mask(omni_mask_base, omni_word, omni_item_min, omni_item_max) : 0u;
+		// Hikari: candidate lights are the ones in both the z-bin's and the tile's bit masks.
+		uint omni_zbin_base;
+		uint omni_tile_base;
+		bool omni_found = hikari_light_find(HIKARI_LIGHT_OMNI, light_list_pixel, -vertex.z, omni_zbin_base, omni_tile_base);
+		// The word count is the same for the whole scene, so the loop bounds are uniform; with subgroups the masks
+		// below are merged across the subgroup, so light indices are uniform too and light data is loaded once per subgroup.
+		uint omni_word_end = hikari_light_word_count(HIKARI_LIGHT_OMNI);
+		for (uint omni_word = 0u; omni_word < omni_word_end; omni_word++) {
+			uint omni_own_mask = omni_found ? hikari_light_word(omni_zbin_base, omni_tile_base, omni_word) : 0u;
 #ifdef HIKARI_SUBGROUPS
 			uint omni_mask = subgroupBroadcastFirst(subgroupOr(omni_own_mask));
 #else
@@ -591,22 +584,15 @@ void vertex_shader(in vec3 vertex,
 	}
 
 	if (sc_use_hikari_light_bins()) {
-		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
-		uint spot_mask_base;
-		uint spot_item_min;
-		uint spot_item_max;
-		bool spot_found = hikari_light_range(HIKARI_LIGHT_SPOT, light_list_pixel, -vertex.z, spot_mask_base, spot_item_min, spot_item_max);
-		uint spot_word_first = spot_found ? (spot_item_min >> 5u) : 0xFFFFFFFFu;
-		uint spot_word_end = spot_found ? ((spot_item_max >> 5u) + 1u) : 0u;
-#ifdef HIKARI_SUBGROUPS
-		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
-		// subgroup and light data is loaded once per subgroup (as Forward+ does).
-		spot_word_first = subgroupMin(spot_word_first);
-		spot_word_end = subgroupMax(spot_word_end);
-#endif
-		for (uint spot_word = spot_word_first; spot_word < spot_word_end; spot_word++) {
-			bool spot_word_in_range = spot_found && (spot_word << 5u) <= spot_item_max && ((spot_word << 5u) | 31u) >= spot_item_min;
-			uint spot_own_mask = spot_word_in_range ? hikari_light_mask(spot_mask_base, spot_word, spot_item_min, spot_item_max) : 0u;
+		// Hikari: candidate lights are the ones in both the z-bin's and the tile's bit masks.
+		uint spot_zbin_base;
+		uint spot_tile_base;
+		bool spot_found = hikari_light_find(HIKARI_LIGHT_SPOT, light_list_pixel, -vertex.z, spot_zbin_base, spot_tile_base);
+		// The word count is the same for the whole scene, so the loop bounds are uniform; with subgroups the masks
+		// below are merged across the subgroup, so light indices are uniform too and light data is loaded once per subgroup.
+		uint spot_word_end = hikari_light_word_count(HIKARI_LIGHT_SPOT);
+		for (uint spot_word = 0u; spot_word < spot_word_end; spot_word++) {
+			uint spot_own_mask = spot_found ? hikari_light_word(spot_zbin_base, spot_tile_base, spot_word) : 0u;
 #ifdef HIKARI_SUBGROUPS
 			uint spot_mask = subgroupBroadcastFirst(subgroupOr(spot_own_mask));
 #else
@@ -2316,22 +2302,15 @@ void main() {
 
 #ifndef USE_VERTEX_LIGHTING
 	if (sc_use_hikari_light_bins()) {
-		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
-		uint omni_mask_base;
-		uint omni_item_min;
-		uint omni_item_max;
-		bool omni_found = hikari_light_range(HIKARI_LIGHT_OMNI, gl_FragCoord.xy, -vertex.z, omni_mask_base, omni_item_min, omni_item_max);
-		uint omni_word_first = omni_found ? (omni_item_min >> 5u) : 0xFFFFFFFFu;
-		uint omni_word_end = omni_found ? ((omni_item_max >> 5u) + 1u) : 0u;
-#ifdef HIKARI_SUBGROUPS
-		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
-		// subgroup and light data is loaded once per subgroup (as Forward+ does).
-		omni_word_first = subgroupMin(omni_word_first);
-		omni_word_end = subgroupMax(omni_word_end);
-#endif
-		for (uint omni_word = omni_word_first; omni_word < omni_word_end; omni_word++) {
-			bool omni_word_in_range = omni_found && (omni_word << 5u) <= omni_item_max && ((omni_word << 5u) | 31u) >= omni_item_min;
-			uint omni_own_mask = omni_word_in_range ? hikari_light_mask(omni_mask_base, omni_word, omni_item_min, omni_item_max) : 0u;
+		// Hikari: candidate lights are the ones in both the z-bin's and the tile's bit masks.
+		uint omni_zbin_base;
+		uint omni_tile_base;
+		bool omni_found = hikari_light_find(HIKARI_LIGHT_OMNI, gl_FragCoord.xy, -vertex.z, omni_zbin_base, omni_tile_base);
+		// The word count is the same for the whole scene, so the loop bounds are uniform; with subgroups the masks
+		// below are merged across the subgroup, so light indices are uniform too and light data is loaded once per subgroup.
+		uint omni_word_end = hikari_light_word_count(HIKARI_LIGHT_OMNI);
+		for (uint omni_word = 0u; omni_word < omni_word_end; omni_word++) {
+			uint omni_own_mask = omni_found ? hikari_light_word(omni_zbin_base, omni_tile_base, omni_word) : 0u;
 #ifdef HIKARI_SUBGROUPS
 			uint omni_mask = subgroupBroadcastFirst(subgroupOr(omni_own_mask));
 #else
@@ -2407,22 +2386,15 @@ void main() {
 	}
 
 	if (sc_use_hikari_light_bins()) {
-		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
-		uint spot_mask_base;
-		uint spot_item_min;
-		uint spot_item_max;
-		bool spot_found = hikari_light_range(HIKARI_LIGHT_SPOT, gl_FragCoord.xy, -vertex.z, spot_mask_base, spot_item_min, spot_item_max);
-		uint spot_word_first = spot_found ? (spot_item_min >> 5u) : 0xFFFFFFFFu;
-		uint spot_word_end = spot_found ? ((spot_item_max >> 5u) + 1u) : 0u;
-#ifdef HIKARI_SUBGROUPS
-		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
-		// subgroup and light data is loaded once per subgroup (as Forward+ does).
-		spot_word_first = subgroupMin(spot_word_first);
-		spot_word_end = subgroupMax(spot_word_end);
-#endif
-		for (uint spot_word = spot_word_first; spot_word < spot_word_end; spot_word++) {
-			bool spot_word_in_range = spot_found && (spot_word << 5u) <= spot_item_max && ((spot_word << 5u) | 31u) >= spot_item_min;
-			uint spot_own_mask = spot_word_in_range ? hikari_light_mask(spot_mask_base, spot_word, spot_item_min, spot_item_max) : 0u;
+		// Hikari: candidate lights are the ones in both the z-bin's and the tile's bit masks.
+		uint spot_zbin_base;
+		uint spot_tile_base;
+		bool spot_found = hikari_light_find(HIKARI_LIGHT_SPOT, gl_FragCoord.xy, -vertex.z, spot_zbin_base, spot_tile_base);
+		// The word count is the same for the whole scene, so the loop bounds are uniform; with subgroups the masks
+		// below are merged across the subgroup, so light indices are uniform too and light data is loaded once per subgroup.
+		uint spot_word_end = hikari_light_word_count(HIKARI_LIGHT_SPOT);
+		for (uint spot_word = 0u; spot_word < spot_word_end; spot_word++) {
+			uint spot_own_mask = spot_found ? hikari_light_word(spot_zbin_base, spot_tile_base, spot_word) : 0u;
 #ifdef HIKARI_SUBGROUPS
 			uint spot_mask = subgroupBroadcastFirst(subgroupOr(spot_own_mask));
 #else
@@ -2498,22 +2470,15 @@ void main() {
 	}
 
 	if (sc_use_hikari_light_bins()) {
-		// Hikari: candidate lights come from the z-bin's index range and the tile's bit mask.
-		uint area_mask_base;
-		uint area_item_min;
-		uint area_item_max;
-		bool area_found = hikari_light_range(HIKARI_LIGHT_AREA, gl_FragCoord.xy, -vertex.z, area_mask_base, area_item_min, area_item_max);
-		uint area_word_first = area_found ? (area_item_min >> 5u) : 0xFFFFFFFFu;
-		uint area_word_end = area_found ? ((area_item_max >> 5u) + 1u) : 0u;
-#ifdef HIKARI_SUBGROUPS
-		// Walk the union of the subgroup's words and masks, so loop bounds and light indices are uniform across the
-		// subgroup and light data is loaded once per subgroup (as Forward+ does).
-		area_word_first = subgroupMin(area_word_first);
-		area_word_end = subgroupMax(area_word_end);
-#endif
-		for (uint area_word = area_word_first; area_word < area_word_end; area_word++) {
-			bool area_word_in_range = area_found && (area_word << 5u) <= area_item_max && ((area_word << 5u) | 31u) >= area_item_min;
-			uint area_own_mask = area_word_in_range ? hikari_light_mask(area_mask_base, area_word, area_item_min, area_item_max) : 0u;
+		// Hikari: candidate lights are the ones in both the z-bin's and the tile's bit masks.
+		uint area_zbin_base;
+		uint area_tile_base;
+		bool area_found = hikari_light_find(HIKARI_LIGHT_AREA, gl_FragCoord.xy, -vertex.z, area_zbin_base, area_tile_base);
+		// The word count is the same for the whole scene, so the loop bounds are uniform; with subgroups the masks
+		// below are merged across the subgroup, so light indices are uniform too and light data is loaded once per subgroup.
+		uint area_word_end = hikari_light_word_count(HIKARI_LIGHT_AREA);
+		for (uint area_word = 0u; area_word < area_word_end; area_word++) {
+			uint area_own_mask = area_found ? hikari_light_word(area_zbin_base, area_tile_base, area_word) : 0u;
 #ifdef HIKARI_SUBGROUPS
 			uint area_mask = subgroupBroadcastFirst(subgroupOr(area_own_mask));
 #else

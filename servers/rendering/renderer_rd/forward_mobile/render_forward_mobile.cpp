@@ -2558,9 +2558,18 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		} else {
 			pipeline_specialization.use_light_projector = inst->use_projector;
 			pipeline_specialization.use_light_soft_shadows = inst->use_soft_shadow;
-			pipeline_specialization.omni_lights = SceneShaderForwardMobile::shader_count_for(inst->omni_light_count);
-			pipeline_specialization.spot_lights = SceneShaderForwardMobile::shader_count_for(inst->spot_light_count);
-			pipeline_specialization.area_lights = SceneShaderForwardMobile::shader_count_for(inst->area_light_count);
+			if (hikari) {
+				// Light bins are per scene, not per object: compile the light loops out only when the scene has no light
+				// of a type, so a scene without positional lights pays nothing for them.
+				const HikariLightBinner::Stats &light_stats = hikari_light_binner->get_stats();
+				pipeline_specialization.omni_lights = light_stats.light_count[HikariLightBinner::LIGHT_TYPE_OMNI] ? SceneShaderForwardMobile::SHADER_COUNT_MULTIPLE : SceneShaderForwardMobile::SHADER_COUNT_NONE;
+				pipeline_specialization.spot_lights = light_stats.light_count[HikariLightBinner::LIGHT_TYPE_SPOT] ? SceneShaderForwardMobile::SHADER_COUNT_MULTIPLE : SceneShaderForwardMobile::SHADER_COUNT_NONE;
+				pipeline_specialization.area_lights = light_stats.light_count[HikariLightBinner::LIGHT_TYPE_AREA] ? SceneShaderForwardMobile::SHADER_COUNT_MULTIPLE : SceneShaderForwardMobile::SHADER_COUNT_NONE;
+			} else {
+				pipeline_specialization.omni_lights = SceneShaderForwardMobile::shader_count_for(inst->omni_light_count);
+				pipeline_specialization.spot_lights = SceneShaderForwardMobile::shader_count_for(inst->spot_light_count);
+				pipeline_specialization.area_lights = SceneShaderForwardMobile::shader_count_for(inst->area_light_count);
+			}
 			pipeline_specialization.reflection_probes = SceneShaderForwardMobile::shader_count_for(inst->reflection_probe_count);
 			pipeline_specialization.decals = inst->decals_count > 0;
 			pipeline_specialization.use_lightmap_specular = element_info.uses_lightmap_specular;

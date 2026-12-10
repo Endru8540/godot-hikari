@@ -72,40 +72,72 @@ HikariLightBinner::LightBounds HikariLightBinner::_get_bounds(const RendererRD::
 	return bounds;
 }
 
+// Points of a view-space sphere, clipped to the near plane, where its projection reaches its extremes along one
+// view axis (x or y). p_axis is the center's coordinate on that axis, p_z its view-space z (negative in front of the
+// camera), p_near_z the near plane's z (negative). Candidates are the two tangent points seen from the camera (when
+// in front of the near plane) and the two ends of the sphere's chord on the near plane (when the sphere crosses it);
+// the projected extremes are always among them. Writes (axis coordinate, z) pairs and returns how many.
+static int _sphere_axis_extremes(float p_axis, float p_z, float p_radius, float p_near_z, Vector2 r_points[4]) {
+	int count = 0;
+	const float length_squared = p_axis * p_axis + p_z * p_z;
+	const float t_squared = length_squared - p_radius * p_radius;
+	if (t_squared > 0.0f) {
+		// Camera outside the sphere: rotate the center direction by the tangent angle, both ways.
+		const float inv_length = 1.0f / Math::sqrt(length_squared);
+		const float cos_t = Math::sqrt(t_squared) * inv_length;
+		for (int side = -1; side <= 1; side += 2) {
+			const float sin_t = side * p_radius * inv_length;
+			const Vector2 tangent = Vector2(cos_t * p_axis + sin_t * p_z, -sin_t * p_axis + cos_t * p_z) * cos_t;
+			if (tangent.y <= p_near_z) {
+				r_points[count++] = tangent;
+			}
+		}
+	}
+	if (p_z + p_radius >= p_near_z) {
+		const float d = p_near_z - p_z;
+		const float k = Math::sqrt(MAX(0.0f, p_radius * p_radius - d * d));
+		r_points[count++] = Vector2(p_axis - k, p_near_z);
+		r_points[count++] = Vector2(p_axis + k, p_near_z);
+	}
+	return count;
+}
+
 bool HikariLightBinner::_project_sphere(const LightBounds &p_bounds, const Projection &p_projection, float p_z_near, const Size2i &p_screen_size, Rect2i &r_rect) {
 	const Vector3 &c = p_bounds.center;
 	const float r = p_bounds.radius;
+	const float near_z = -p_z_near;
 
-	// View space looks down -Z. A sphere that reaches the near plane can cover any part of the screen.
-	if (c.z + r > -p_z_near) {
-		if (c.z - r > -p_z_near) {
-			return false; // Entirely behind the camera.
-		}
-		r_rect = Rect2i(Point2i(), p_screen_size);
-		return true;
+	if (c.z - r > near_z) {
+		return false; // Entirely behind the near plane.
 	}
 
-	// Conservative: project the 8 corners of the view-space bounding box (all in front of the near plane).
-	Vector2 ndc_min(1e20, 1e20);
-	Vector2 ndc_max(-1e20, -1e20);
-	for (int i = 0; i < 8; i++) {
-		const Vector3 corner = c + Vector3((i & 1) ? r : -r, (i & 2) ? r : -r, (i & 4) ? r : -r);
-		const Plane clip = p_projection.xform4(Plane(corner, 1.0));
-		if (clip.d <= 0.0f) {
-			r_rect = Rect2i(Point2i(), p_screen_size);
-			return true;
+	// Exact screen bounds of the sphere's part in front of the near plane, from its extreme points along X and Y.
+	// They are projected with the full matrix, so off-center and flipped (render target) projections work too.
+	float ndc_x[2] = { 1e20f, -1e20f };
+	float ndc_y[2] = { 1e20f, -1e20f };
+	for (int axis = 0; axis < 2; axis++) {
+		Vector2 extremes[4];
+		const int count = _sphere_axis_extremes(axis == 0 ? c.x : c.y, c.z, r, near_z, extremes);
+		for (int i = 0; i < count; i++) {
+			const Vector3 point = axis == 0 ? Vector3(extremes[i].x, c.y, extremes[i].y) : Vector3(c.x, extremes[i].x, extremes[i].y);
+			const Plane clip = p_projection.xform4(Plane(point, 1.0));
+			if (clip.d <= 1e-6f) {
+				r_rect = Rect2i(Point2i(), p_screen_size); // Numerically on the camera plane: keep it safe.
+				return true;
+			}
+			const float ndc = (axis == 0 ? clip.normal.x : clip.normal.y) / clip.d;
+			float *range = axis == 0 ? ndc_x : ndc_y;
+			range[0] = MIN(range[0], ndc);
+			range[1] = MAX(range[1], ndc);
 		}
-		const Vector2 ndc(clip.normal.x / clip.d, clip.normal.y / clip.d);
-		ndc_min = ndc_min.min(ndc);
-		ndc_max = ndc_max.max(ndc);
 	}
-	if (ndc_max.x < -1.0f || ndc_max.y < -1.0f || ndc_min.x > 1.0f || ndc_min.y > 1.0f) {
+	if (ndc_x[1] < -1.0f || ndc_y[1] < -1.0f || ndc_x[0] > 1.0f || ndc_y[0] > 1.0f) {
 		return false; // Off screen.
 	}
 
 	const Vector2 size(p_screen_size);
-	const Vector2 pixel_min = ((ndc_min.maxf(-1.0f) * 0.5f) + Vector2(0.5f, 0.5f)) * size;
-	const Vector2 pixel_max = ((ndc_max.minf(1.0f) * 0.5f) + Vector2(0.5f, 0.5f)) * size;
+	const Vector2 pixel_min = (Vector2(MAX(ndc_x[0], -1.0f), MAX(ndc_y[0], -1.0f)) * 0.5f + Vector2(0.5f, 0.5f)) * size;
+	const Vector2 pixel_max = (Vector2(MIN(ndc_x[1], 1.0f), MIN(ndc_y[1], 1.0f)) * 0.5f + Vector2(0.5f, 0.5f)) * size;
 	const Point2i from(MAX(0, int(Math::floor(pixel_min.x))), MAX(0, int(Math::floor(pixel_min.y))));
 	const Point2i to(MIN(p_screen_size.x, int(Math::ceil(pixel_max.x)) + 1), MIN(p_screen_size.y, int(Math::ceil(pixel_max.y)) + 1));
 	if (to.x <= from.x || to.y <= from.y) {
@@ -138,7 +170,7 @@ void HikariLightBinner::update(const RendererRD::LightStorage *p_light_storage, 
 	for (int t = 0; t < LIGHT_TYPE_MAX; t++) {
 		words[t] = (counts[t] + 31) / 32;
 		zbin_offset[t] = size;
-		size += counts[t] > 0 ? ZBIN_COUNT : 0;
+		size += words[t] * ZBIN_COUNT;
 	}
 	for (int t = 0; t < LIGHT_TYPE_MAX; t++) {
 		mask_offset[t] = size;
@@ -192,9 +224,6 @@ void HikariLightBinner::update(const RendererRD::LightStorage *p_light_storage, 
 			continue;
 		}
 		uint32_t *zbins = &data[zbin_offset[t]];
-		for (uint32_t b = 0; b < ZBIN_COUNT; b++) {
-			zbins[b] = EMPTY_BIN;
-		}
 		uint32_t *masks = &data[mask_offset[t]];
 
 		for (uint32_t i = 0; i < counts[t]; i++) {
@@ -204,14 +233,14 @@ void HikariLightBinner::update(const RendererRD::LightStorage *p_light_storage, 
 			if (depth_max < 0.0f || depth_min > max_depth) {
 				continue;
 			}
+			const uint32_t word = i >> 5;
+			const uint32_t bit = 1u << (i & 31);
 
-			// Z-bins: every bin the light's depth range overlaps keeps the lowest and highest light index.
-			const uint32_t bin_from = uint32_t(MAX(0.0f, depth_min) * zbin_scale);
+			// Z-bins: every bin the light's depth range overlaps gets its bit.
+			const uint32_t bin_from = MIN(ZBIN_COUNT - 1, uint32_t(MAX(0.0f, depth_min) * zbin_scale));
 			const uint32_t bin_to = MIN(ZBIN_COUNT - 1, uint32_t(MAX(0.0f, depth_max) * zbin_scale));
 			for (uint32_t b = bin_from; b <= bin_to; b++) {
-				const uint32_t bin_min = zbins[b] & 0xFFFF;
-				const uint32_t bin_max = zbins[b] >> 16;
-				zbins[b] = (bin_min == 0xFFFF && bin_max == 0) ? (i | (i << 16)) : (MIN(bin_min, i) | (MAX(bin_max, i) << 16));
+				zbins[b * words[t] + word] |= bit;
 			}
 
 			// Tile masks. With multiview the tiles of one eye do not match the other, so every tile gets the light
@@ -226,8 +255,6 @@ void HikariLightBinner::update(const RendererRD::LightStorage *p_light_storage, 
 			const uint32_t ty_from = uint32_t(rect.position.y) >> tile_shift;
 			const uint32_t tx_to = MIN(tiles_x - 1, uint32_t(rect.position.x + rect.size.x - 1) >> tile_shift);
 			const uint32_t ty_to = MIN(tiles_y - 1, uint32_t(rect.position.y + rect.size.y - 1) >> tile_shift);
-			const uint32_t word = i >> 5;
-			const uint32_t bit = 1u << (i & 31);
 			for (uint32_t ty = ty_from; ty <= ty_to; ty++) {
 				uint32_t *row = masks + (ty * tiles_x) * words[t] + word;
 				for (uint32_t tx = tx_from; tx <= tx_to; tx++) {
