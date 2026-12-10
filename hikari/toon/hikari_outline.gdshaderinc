@@ -16,7 +16,13 @@ uniform float depth_offset = 0.002;
 
 void vertex() {
 	vec4 view_position = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
-	vec3 view_normal = normalize(MODELVIEW_NORMAL_MATRIX * NORMAL);
+	// Smoothed normal baked by HikariOutlineNormals into CUSTOM0, relative to the (skinned) tangent frame, so the
+	// hull stays closed at hard edges. Meshes without it read zero there and use their own normal.
+	vec3 normal = NORMAL;
+	if (CUSTOM0.w > 0.5) {
+		normal = TANGENT * CUSTOM0.x + BINORMAL * CUSTOM0.y + NORMAL * CUSTOM0.z;
+	}
+	vec3 view_normal = normalize(MODELVIEW_NORMAL_MATRIX * normal);
 	view_position.z -= depth_offset;
 	vec4 clip = PROJECTION_MATRIX * view_position;
 	vec2 clip_normal = (PROJECTION_MATRIX * vec4(view_normal, 0.0)).xy;
