@@ -73,7 +73,7 @@ Anime shaders and the `HikariToonRig` node for VRoid/VRM characters. They run on
 - Face shaded with sphere normals, plus an optional Genshin-style SDF shadow map.
 - Kajiya-Kay hair highlights.
 - Rim light.
-- Outlines with a constant pixel width, as an inverted hull.
+- Outlines with a constant pixel width, as an inverted hull. `HikariOutlineNormals` bakes smoothed normals into CUSTOM0 so the hull does not break at hard edges; enable the kit as a plugin (copy `hikari/toon` to `addons/hikari_toon`) to get the "hikari/smooth_outline_normals" scene import option.
 - Eyes and brows drawn through the hair, using the stencil buffer.
 
 Alpha cut-out is a compile-time variant (`hikari_toon_cutout`), so opaque surfaces keep early-Z on tile-based GPUs.
