@@ -8,7 +8,8 @@ render_mode cull_back, specular_disabled;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-// Optional SDF face shadow map: grey value = light angle at which the texel becomes lit.
+// Optional SDF face shadow map (bake it with HikariFaceSDF): red = light from the character's right, green = from
+// the left; each texel holds the light angle at which it goes dark, as (1 - cos(angle)) / 2.
 uniform bool use_sdf_shadow = false;
 uniform sampler2D sdf_shadow_map : hint_default_white, filter_linear, repeat_disable;
 uniform float sdf_softness : hint_range(0.001, 0.2) = 0.02;
@@ -42,10 +43,10 @@ void light() {
 		vec3 flat_light = normalize(light_world - up * dot(light_world, up) + vec3(1e-5));
 		float front = dot(normalize(head_forward), flat_light);
 		float side = dot(normalize(head_right), flat_light);
-		// Mirror the map for light from the other side, then compare against the light angle.
-		vec2 uv = vec2(side > 0.0 ? 1.0 - UV.x : UV.x, UV.y);
+		// The channel for the side the light comes from, compared against the light's angle from the front.
+		vec2 sdf = texture(sdf_shadow_map, UV).rg;
 		float threshold = 1.0 - (front * 0.5 + 0.5);
-		float lit = smoothstep(threshold - sdf_softness, threshold + sdf_softness, texture(sdf_shadow_map, uv).r);
+		float lit = smoothstep(threshold - sdf_softness, threshold + sdf_softness, side > 0.0 ? sdf.r : sdf.g);
 		lit *= smoothstep(0.5 - cast_shadow_softness, 0.5 + cast_shadow_softness, ATTENUATION);
 		vec3 ramp = use_ramp_texture ? texture(ramp_texture, vec2(lit, 0.5)).rgb : mix(shadow_tint, vec3(1.0), lit);
 		DIFFUSE_LIGHT += LIGHT_COLOR * ramp / PI;
