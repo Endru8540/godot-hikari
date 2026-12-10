@@ -825,8 +825,11 @@ public:
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
 
 	FUNC2(viewport_set_measure_render_time, RID, bool)
-	FUNC1RC(double, viewport_get_measured_render_time_cpu, RID)
-	FUNC1RC(double, viewport_get_measured_render_time_gpu, RID)
+	// Read directly, not through the command queue: with the separate render thread, a queued call would make the
+	// main thread wait for the frame being rendered every time a game or profiler asks (the values are published
+	// thread-safely at the end of each measured frame).
+	virtual double viewport_get_measured_render_time_cpu(RID p_viewport) const override { return RSG::viewport->viewport_get_measured_render_time_cpu(p_viewport); }
+	virtual double viewport_get_measured_render_time_gpu(RID p_viewport) const override { return RSG::viewport->viewport_get_measured_render_time_gpu(p_viewport); }
 	FUNC1RC(RID, viewport_find_from_screen_attachment, DisplayServerEnums::WindowID)
 
 	FUNC2(call_set_vsync_mode, DisplayServerEnums::VSyncMode, DisplayServerEnums::WindowID)

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/display/display_server_enums.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -97,6 +98,10 @@ public:
 
 		uint64_t time_gpu_begin;
 		uint64_t time_gpu_end;
+		// Durations of the last measured frame (microseconds), published at its end so other threads can read them
+		// without waiting for the render thread.
+		SafeNumeric<uint64_t> measured_cpu_usec;
+		SafeNumeric<uint64_t> measured_gpu_usec;
 
 		RID shadow_atlas;
 		int shadow_atlas_size = 2048;
