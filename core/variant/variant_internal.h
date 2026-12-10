@@ -369,6 +369,27 @@ public:
 		obj_data.obj = p_object;
 	}
 
+	// Constructs a copy of p_src in uninitialized storage. Types that hold no heap data or reference
+	// (int, float, vectors, Color, RID...) are copied bit for bit, without the type switch of Variant::reference().
+	_FORCE_INLINE_ static void copy_construct(Variant *r_dst, const Variant &p_src) {
+		if (!Variant::needs_deinit[p_src.type]) {
+			memnew_placement(r_dst, Variant);
+			r_dst->type = p_src.type;
+			r_dst->_data = p_src._data;
+		} else {
+			memnew_placement(r_dst, Variant(p_src));
+		}
+	}
+
+	// Copies the bits of p_src, an object Variant, into uninitialized storage without taking a reference.
+	// The same caution as object_assign_without_ref_unsafe(): p_src must outlive r_dst, and the destructor
+	// of r_dst must never be called.
+	_FORCE_INLINE_ static void borrow_construct_unsafe(Variant *r_dst, const Variant &p_src) {
+		memnew_placement(r_dst, Variant);
+		r_dst->type = p_src.type;
+		r_dst->_data = p_src._data;
+	}
+
 	_FORCE_INLINE_ static void object_reset_data(Variant *r_variant) {
 		r_variant->_get_obj() = Variant::ObjData();
 	}

@@ -489,7 +489,9 @@ public:
 	Variant get_constant(int p_idx) const;
 	StringName get_global_name(int p_idx) const;
 
-	Variant call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr);
+	// p_borrowed_self: the caller's own `self` slot when a script function calls a function of the same instance. The
+	// callee then reuses it without a second reference: the caller's frame holds one and outlives the callee's frame.
+	Variant call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr, const Variant *p_borrowed_self = nullptr);
 #ifndef DEBUG_ENABLED
 	_FORCE_INLINE_ static GDScriptFunction *_find_self_function(GDScriptInstance *p_instance, const StringName &p_method);
 #endif

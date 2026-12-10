@@ -482,7 +482,7 @@ GDScriptFunction *GDScriptFunction::_find_self_function(GDScriptInstance *p_inst
 }
 #endif
 
-Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
+Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state, const Variant *p_borrowed_self) {
 	GodotProfileZoneScript(this, source, name, name, _initial_line);
 
 	OPCODES_TABLE;
@@ -566,7 +566,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		const int non_vararg_arg_count = MIN(p_argcount, _argument_count);
 		for (int i = 0; i < non_vararg_arg_count; i++) {
 			if (!argument_types[i].has_type()) {
-				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				VariantInternal::copy_construct(&stack[i + FIXED_ADDRESSES_MAX], *p_args[i]);
 				continue;
 			}
 			// If types already match, don't call Variant::construct(). Constructors of some types
@@ -575,7 +575,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			// types is_type() also checks): a plain type compare, without the call into is_type().
 			const Variant::Type arg_builtin_type = argument_types[i].builtin_type;
 			if (argument_types[i].kind == GDScriptDataType::BUILTIN && arg_builtin_type == p_args[i]->get_type() && arg_builtin_type != Variant::ARRAY && arg_builtin_type != Variant::DICTIONARY) {
-				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				VariantInternal::copy_construct(&stack[i + FIXED_ADDRESSES_MAX], *p_args[i]);
 				continue;
 			}
 			if (argument_types[i].is_type(*p_args[i], false)) {
@@ -641,8 +641,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		}
 	}
 
+	const bool self_borrowed = p_borrowed_self != nullptr;
 	if (p_instance) {
-		memnew_placement(&stack[ADDR_STACK_SELF], Variant(p_instance->owner));
+		if (self_borrowed) {
+			VariantInternal::borrow_construct_unsafe(&stack[ADDR_STACK_SELF], *p_borrowed_self);
+		} else {
+			memnew_placement(&stack[ADDR_STACK_SELF], Variant(p_instance->owner));
+		}
 		script = p_instance->script.ptr();
 	} else {
 		memnew_placement(&stack[ADDR_STACK_SELF], Variant);
@@ -1963,11 +1968,15 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				if (call_ret) {
 					GET_INSTRUCTION_ARG(ret, argc + 1);
 					if (self_callee) {
-						temp_ret = self_callee->call(p_instance, (const Variant **)argptrs, argc, err);
+						temp_ret = self_callee->call(p_instance, (const Variant **)argptrs, argc, err, nullptr, base);
 					} else {
 						base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
 					}
-					*ret = temp_ret;
+					if (likely(err.error == Callable::CallError::CALL_OK)) {
+						*ret = std::move(temp_ret);
+					} else {
+						*ret = temp_ret; // The error message below may read it.
+					}
 #ifdef DEBUG_ENABLED
 					if (ret->get_type() == Variant::NIL) {
 						if (base_type == Variant::OBJECT) {
@@ -2002,7 +2011,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 #endif
 				} else {
 					if (self_callee) {
-						self_callee->call(p_instance, (const Variant **)argptrs, argc, err);
+						self_callee->call(p_instance, (const Variant **)argptrs, argc, err, nullptr, base);
 					} else {
 						base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
 					}
@@ -4061,7 +4070,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 	// We deliberately avoid calling the destructor for `ADDR_STACK_CLASS`, since we initialized it
 	// without incrementing any reference count that it might have.
-	stack[ADDR_STACK_SELF].~Variant();
+	// A borrowed `self` holds no reference of its own (see `p_borrowed_self`).
+	if (!self_borrowed) {
+		stack[ADDR_STACK_SELF].~Variant();
+	}
 	stack[ADDR_STACK_NIL].~Variant();
 
 	for (int i = FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
