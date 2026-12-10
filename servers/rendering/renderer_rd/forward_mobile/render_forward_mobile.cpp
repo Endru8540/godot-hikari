@@ -2301,7 +2301,7 @@ uint32_t RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, 
 		// Hikari: equal surfaces of consecutive elements are drawn as instances of one draw call. The instance data is
 		// per element already, and lights are per scene rather than per object, so only what selects the pipeline,
 		// the material, the geometry and the cull mode has to match.
-		const bool can_batch = hikari && inst->instance_count == 1 && !(inst->flags_cache & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) && !inst->mesh_instance.is_valid() && surface->primitive != RSE::PRIMITIVE_POINTS;
+		const bool can_batch = hikari_batching && inst->instance_count == 1 && !(inst->flags_cache & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) && !inst->mesh_instance.is_valid() && surface->primitive != RSE::PRIMITIVE_POINTS;
 		if (can_batch && prev_surface != nullptr && repeats < RenderElementInfo::MAX_REPEATS && _can_batch_surfaces(prev_surface, surface)) {
 			repeats++;
 		} else {
@@ -3759,6 +3759,7 @@ RenderForwardMobile::RenderForwardMobile() {
 	hikari = OS::get_singleton()->get_current_rendering_method() == "hikari";
 	if (hikari) {
 		hikari_light_binner = memnew(HikariLightBinner);
+		hikari_batching = OS::get_singleton()->get_environment("HIKARI_DEBUG_NO_BATCH") != "1";
 		print_verbose("Hikari: z-binned light culling enabled.");
 	}
 	{

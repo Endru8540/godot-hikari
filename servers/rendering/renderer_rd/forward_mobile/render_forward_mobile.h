@@ -81,6 +81,7 @@ private:
 	// True when the "hikari" rendering method runs on top of this renderer: lights are culled with z-bins and tile
 	// masks (HikariLightBinner) instead of per-object light lists, so there is no limit of 8 lights per object.
 	bool hikari = false;
+	bool hikari_batching = false; // Off with HIKARI_DEBUG_NO_BATCH=1, to measure what batching gains.
 	HikariLightBinner *hikari_light_binner = nullptr;
 	RID hikari_empty_light_bins; // Bound in place of the bins when not running Hikari.
 
