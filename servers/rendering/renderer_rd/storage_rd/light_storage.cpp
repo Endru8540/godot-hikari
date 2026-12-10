@@ -904,6 +904,22 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 						}
 					}
 
+					memset(light_data.character_shadow_params, 0, sizeof(light_data.character_shadow_params));
+					if (light_instance->character_shadow && light_instance->character_shadow_size > 0) {
+						// Hikari character shadow: an orthographic map of the characters only (the cascades leave them out).
+						Projection correction;
+						correction.set_depth_correction(false, true, false);
+						Projection bias;
+						bias.set_light_bias();
+						const Transform3D modelview = (inverse_transform * light_instance->character_shadow_transform).inverse();
+						const Projection shadow_mtx = bias * correction * light_instance->character_shadow_camera * modelview;
+						RendererRD::MaterialStorage::store_camera(shadow_mtx, light_data.character_shadow_matrix);
+						light_data.character_shadow_params[0] = 1.0;
+						light_data.character_shadow_params[1] = light->param[RSE::LIGHT_PARAM_SHADOW_BIAS] / 100.0 * light_instance->character_shadow_farplane * 0.25;
+						light_data.character_shadow_params[2] = light->param[RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS] * light_instance->character_shadow_texel_size;
+						light_data.character_shadow_params[3] = 1.0 / float(light_instance->character_shadow_size);
+					}
+
 					float fade_start = light->param[RSE::LIGHT_PARAM_SHADOW_FADE_START];
 					light_data.fade_from = -light_data.shadow_split_offsets[limit] * MIN(fade_start, 0.999); //using 1.0 would break smoothstep
 					light_data.fade_to = -light_data.shadow_split_offsets[limit];
@@ -2808,6 +2824,17 @@ RD::DataFormat LightStorage::get_shadow_atlas_depth_format(bool p_16_bits) {
 
 uint32_t LightStorage::get_shadow_atlas_depth_usage_bits() {
 	return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+}
+
+void LightStorage::light_instance_set_character_shadow(RID p_light_instance, bool p_enabled, const Projection &p_camera, const Transform3D &p_transform, float p_farplane, float p_texel_size, uint32_t p_size) {
+	LightInstance *light_instance = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL(light_instance);
+	light_instance->character_shadow = p_enabled;
+	light_instance->character_shadow_camera = p_camera;
+	light_instance->character_shadow_transform = p_transform;
+	light_instance->character_shadow_farplane = p_farplane;
+	light_instance->character_shadow_texel_size = p_texel_size;
+	light_instance->character_shadow_size = p_size;
 }
 
 /* DIRECTIONAL SHADOW */

@@ -3119,6 +3119,15 @@
 			If [code]true[/code], streamed textures change their mipmap chain on the GPU: when detail drops, the remaining levels are copied from the resident texture without any disk access, and when detail rises, only the new levels are read from disk and uploaded. If [code]false[/code], every change reloads and uploads the whole chain from disk.
 			[b]Note:[/b] Textures whose format has to be converted for the GPU always use the full reload.
 		</member>
+		<member name="rendering/hikari/shadows/character_shadow_layer" type="int" setter="" getter="" default="0">
+			Hikari only. Geometry on this render layer (1 to 20) counts as characters: within [member rendering/hikari/shadows/character_shadow_max_distance] of the camera, characters cast the shadow of the first [DirectionalLight3D] with shadows into a high-resolution map of their own, fitted around them, instead of its cascades. This gives sharp self-shadowing and ground shadows for characters at any cascade resolution. [code]0[/code] turns it off.
+		</member>
+		<member name="rendering/hikari/shadows/character_shadow_max_distance" type="float" setter="" getter="" default="20.0">
+			Hikari only. Characters farther than this from the camera keep casting into the cascades. A smaller distance keeps the character shadow map sharper when characters are spread out.
+		</member>
+		<member name="rendering/hikari/shadows/character_shadow_size" type="int" setter="" getter="" default="2048">
+			Hikari only. Size in pixels of the character shadow map (rounded to a power of two). It uses the depth format of the directional shadow atlas.
+		</member>
 		<member name="rendering/hikari/shadows/positional_shadow_updates_per_frame" type="int" setter="" getter="" default="0">
 			Hikari only. At most this many omni, spot and area lights get their shadow rendered again per frame. When more shadows need an update (for example, because animated characters move near many shadowed lights), the ones that waited longest go first and the others keep their previous shadow for a frame or a few. A light that needs a new place in the shadow atlas is always rendered. A deferred shadow lags behind moving objects, which can show as flicker in their self-shadowing, so the default is [code]0[/code] (no limit); a value such as [code]4[/code] suits scenes with many shadowed lights around animated characters.
 		</member>

@@ -2397,6 +2397,41 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	}
 }
 
+void RendererSceneCull::_hikari_fit_character_shadow(const AABB &p_aabb, const Transform3D &p_light_transform, Projection &r_projection, Transform3D &r_transform, real_t &r_farplane, real_t &r_texel_size) const {
+	// An orthographic map along the sun around the characters' bounds. Its size snaps to whole half metres and its
+	// position to whole texels, so the shadow edges do not crawl while characters move or animate.
+	const Vector3 x_vec = p_light_transform.basis.get_column(Vector3::AXIS_X).normalized();
+	const Vector3 y_vec = p_light_transform.basis.get_column(Vector3::AXIS_Y).normalized();
+	const Vector3 z_vec = p_light_transform.basis.get_column(Vector3::AXIS_Z).normalized(); // Toward the light.
+
+	real_t x_min = 0, x_max = 0, y_min = 0, y_max = 0, z_min = 0, z_max = 0;
+	for (int i = 0; i < 8; i++) {
+		const Vector3 corner = p_aabb.get_endpoint(i);
+		const real_t x = x_vec.dot(corner);
+		const real_t y = y_vec.dot(corner);
+		const real_t z = z_vec.dot(corner);
+		x_min = i == 0 ? x : MIN(x_min, x);
+		x_max = i == 0 ? x : MAX(x_max, x);
+		y_min = i == 0 ? y : MIN(y_min, y);
+		y_max = i == 0 ? y : MAX(y_max, y);
+		z_min = i == 0 ? z : MIN(z_min, z);
+		z_max = i == 0 ? z : MAX(z_max, z);
+	}
+
+	const real_t extent = Math::ceil((MAX(x_max - x_min, y_max - y_min) + 0.25) / 0.5) * 0.5;
+	r_texel_size = extent / real_t(character_shadow_size);
+	const real_t center_x = Math::snapped((x_min + x_max) * 0.5, r_texel_size);
+	const real_t center_y = Math::snapped((y_min + y_max) * 0.5, r_texel_size);
+	const real_t half = extent * 0.5;
+
+	// Near plane just above the characters; the far plane reaches the ground their shadows fall on.
+	const real_t near_z = z_max + 0.5;
+	r_farplane = (near_z - z_min) + MAX(extent * 2.0, real_t(10.0));
+	r_projection.set_orthogonal(-half, half, -half, half, 0, r_farplane);
+	r_transform.basis = Basis(x_vec, y_vec, z_vec);
+	r_transform.origin = x_vec * center_x + y_vec * center_y + z_vec * near_z;
+}
+
 bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers) {
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
@@ -3262,7 +3297,25 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				}
 			}
 
+			// Hikari: characters near the camera cast the first sun's shadow into their own map, not its cascades.
+			bool character_caster = false;
+			if (cull_data.character_layer_mask && cull_data.cull->shadow_count > 0 && (idata.layer_mask & cull_data.character_layer_mask)) {
+				const real_t *b = cull_data.scenario->instance_aabbs[i].bounds;
+				const AABB aabb(Vector3(b[0], b[1], b[2]), Vector3(b[3] - b[0], b[4] - b[1], b[5] - b[2]));
+				const uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+				if (aabb.get_center().distance_squared_to(cull_data.character_center) <= cull_data.character_max_distance_squared && ((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && (idata.flags & InstanceData::FLAG_CAST_SHADOWS) && (LAYER_CHECK & cull_data.cull->shadows[0].caster_mask) && VIS_CHECK) {
+					character_caster = true;
+					cull_result.character_shadow_casters.push_back(idata.instance_geometry);
+					cull_result.character_aabb = cull_result.has_character_aabb ? cull_result.character_aabb.merge(aabb) : aabb;
+					cull_result.has_character_aabb = true;
+					mesh_visible = true;
+				}
+			}
+
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
+				if (j == 0 && character_caster) {
+					continue; // In the character shadow map instead.
+				}
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
 					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
@@ -3412,6 +3465,14 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
 			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
 		}
+
+		character_shadow_light_instance = RID();
+		if (character_shadow_layer_mask && !lights_with_shadow.is_empty() && p_reflection_probe.is_null()) {
+			InstanceLightData *light = static_cast<InstanceLightData *>(lights_with_shadow[0]->base_data);
+			character_shadow_light_instance = light->instance;
+			character_shadow_light_transform = lights_with_shadow[0]->transform;
+			character_shadow_light_transform.orthonormalize();
+		}
 	}
 
 	{ //sdfgi
@@ -3457,6 +3518,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
+		if (character_shadow_layer_mask && character_shadow_light_instance.is_valid() && cull.shadow_count > 0) {
+			cull_data.character_layer_mask = character_shadow_layer_mask;
+			cull_data.character_center = p_camera_data->main_transform.origin;
+			cull_data.character_max_distance_squared = character_shadow_max_distance * character_shadow_max_distance;
+		}
 #ifdef DEBUG_CULL_TIME
 		uint64_t time_from = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -3757,6 +3823,16 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");
+	if (character_shadow_light_instance.is_valid() && scene_cull_result.has_character_aabb && scene_cull_result.character_shadow_casters.size() > 0) {
+		Projection projection;
+		Transform3D transform;
+		real_t farplane = 0;
+		real_t texel_size = 0;
+		_hikari_fit_character_shadow(scene_cull_result.character_aabb, character_shadow_light_transform, projection, transform, farplane, texel_size);
+		scene_render->hikari_set_character_shadow(character_shadow_light_instance, projection, transform, farplane, texel_size, character_shadow_size, &scene_cull_result.character_shadow_casters);
+	} else {
+		scene_render->hikari_set_character_shadow(RID(), Projection(), Transform3D(), 0, 0, 0, nullptr);
+	}
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
 	if (p_viewport.is_valid()) {
@@ -3824,6 +3900,7 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 	RendererSceneRender::CameraData camera_data;
 	camera_data.set_camera(Transform3D(), Projection(), true, false);
 
+	scene_render->hikari_set_character_shadow(RID(), Projection(), Transform3D(), 0, 0, 0, nullptr);
 	scene_render->render_scene(p_render_buffers, &camera_data, &camera_data, PagedArray<RenderGeometryInstance *>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), environment, RID(), compositor, p_shadow_atlas, RID(), scenario->reflection_atlas, RID(), 0, 0, nullptr, 0, nullptr, 0, p_window_output_max_value, nullptr);
 #endif
 }
@@ -4569,6 +4646,10 @@ RendererSceneCull::RendererSceneCull() {
 	indexer_update_iterations = GLOBAL_GET("rendering/limits/spatial_indexer/update_iterations_per_frame");
 	thread_cull_threshold = GLOBAL_GET("rendering/limits/spatial_indexer/threaded_cull_minimum_instances");
 	if (OS::get_singleton()->get_current_rendering_method() == "hikari") {
+		const int character_layer = GLOBAL_GET("rendering/hikari/shadows/character_shadow_layer");
+		character_shadow_layer_mask = character_layer > 0 ? (1u << (character_layer - 1)) : 0;
+		character_shadow_max_distance = GLOBAL_GET("rendering/hikari/shadows/character_shadow_max_distance");
+		character_shadow_size = Math::nearest_power_of_2_templated(uint32_t(MAX(256, int(GLOBAL_GET("rendering/hikari/shadows/character_shadow_size")))));
 		positional_shadow_update_budget = MAX(0, int(GLOBAL_GET("rendering/hikari/shadows/positional_shadow_updates_per_frame")));
 	}
 	thread_cull_threshold = MAX(thread_cull_threshold, (uint32_t)WorkerThreadPool::get_singleton()->get_thread_count()); //make sure there is at least one thread per CPU

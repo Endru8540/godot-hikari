@@ -2231,6 +2231,21 @@ void main() {
 					}
 #endif
 
+					if (directional_lights.data[i].character_shadow_params.x > 0.5) {
+						// Hikari character shadow: characters cast into their own high-resolution map instead of the
+						// cascades; it applies wherever a fragment lies inside it.
+						vec4 v = vec4(vertex, 1.0);
+						hvec3 normal_bias = base_normal_bias * half(directional_lights.data[i].character_shadow_params.z);
+						normal_bias -= light_dir * dot(light_dir, normal_bias);
+						normal_bias += light_dir * half(directional_lights.data[i].character_shadow_params.y);
+						v.xyz += vec3(normal_bias);
+						vec4 character_coord = directional_lights.data[i].character_shadow_matrix * v;
+						if (all(greaterThan(character_coord.xyz, vec3(0.0))) && all(lessThan(character_coord.xyz, vec3(1.0)))) {
+							vec2 character_pixel_size = vec2(directional_lights.data[i].character_shadow_params.w * max(directional_lights.data[i].soft_shadow_scale, 1.0));
+							shadow = min(shadow, half(sample_directional_pcf_shadow(hikari_character_shadow, character_pixel_size, character_coord, scene_data.taa_frame_count)));
+						}
+					}
+
 #ifdef USE_VERTEX_LIGHTING
 					diffuse_light *= mix(half(1.0), shadow, half(diffuse_light_interp.a));
 					direct_specular_light *= mix(half(1.0), shadow, half(specular_light_interp.a));

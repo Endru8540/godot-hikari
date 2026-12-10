@@ -86,6 +86,22 @@ private:
 
 	void _hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size);
 
+	// Hikari character shadow: a high-resolution map of the characters only, for the first sun (set by
+	// RendererSceneCull before each render through hikari_set_character_shadow()).
+	struct HikariCharacterShadow {
+		RID light_instance;
+		Projection projection;
+		Transform3D transform;
+		float farplane = 0.0;
+		const PagedArray<RenderGeometryInstance *> *casters = nullptr;
+		uint32_t size = 0;
+		RID texture;
+		RID framebuffer;
+		uint32_t texture_size = 0;
+		bool texture_16_bits = false;
+	} hikari_character_shadow;
+	bool _hikari_character_shadow_active() const { return hikari_character_shadow.casters != nullptr && hikari_character_shadow.texture.is_valid(); }
+
 	/* Render Buffer */
 
 	class RenderBufferDataForwardMobile : public RenderBufferCustomDataRD {
@@ -614,6 +630,10 @@ protected:
 
 	virtual void _render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) override;
 
+public:
+	virtual void hikari_set_character_shadow(RID p_light_instance, const Projection &p_projection, const Transform3D &p_transform, float p_farplane, float p_texel_size, uint32_t p_size, const PagedArray<RenderGeometryInstance *> *p_casters) override;
+
+protected:
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
 	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) override;

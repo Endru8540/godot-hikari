@@ -412,6 +412,8 @@ layout(set = 1, binding = 3) uniform texture2DArray reflection_atlas;
 layout(set = 1, binding = 4) uniform texture2D shadow_atlas;
 
 layout(set = 1, binding = 5) uniform texture2D directional_shadow_atlas;
+// Hikari: the characters' own shadow map for the first directional light (a default depth texture without it).
+layout(set = 1, binding = 27) uniform texture2D hikari_character_shadow;
 
 // this needs to change to providing just the lightmap we're using..
 layout(set = 1, binding = 6) uniform texture2DArray lightmap_textures[MAX_LIGHTMAP_TEXTURES * 2];

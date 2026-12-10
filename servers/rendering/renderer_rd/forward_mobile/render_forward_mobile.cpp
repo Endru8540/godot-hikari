@@ -753,6 +753,18 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
 
 	{
+		// Hikari character shadow map (a default depth texture when there is none, and while shadows render).
+		RD::Uniform u;
+		u.binding = 27;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		if (p_use_directional_shadow_atlas && _hikari_character_shadow_active()) {
+			u.append_id(hikari_character_shadow.texture);
+		} else {
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		}
+		uniforms.push_back(u);
+	}
+	{
 		// Hikari light bins (an empty header when Hikari is off; the shader only reads them when it is on).
 		RD::Uniform u;
 		u.binding = 26;
@@ -763,6 +775,47 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 	}
 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
+}
+
+void RenderForwardMobile::hikari_set_character_shadow(RID p_light_instance, const Projection &p_projection, const Transform3D &p_transform, float p_farplane, float p_texel_size, uint32_t p_size, const PagedArray<RenderGeometryInstance *> *p_casters) {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	HikariCharacterShadow &cs = hikari_character_shadow;
+
+	if (cs.light_instance.is_valid() && cs.light_instance != p_light_instance && light_storage->owns_light_instance(cs.light_instance)) {
+		light_storage->light_instance_set_character_shadow(cs.light_instance, false);
+	}
+	cs.light_instance = hikari && p_casters ? p_light_instance : RID();
+	cs.casters = nullptr;
+	if (cs.light_instance.is_null()) {
+		return;
+	}
+
+	// The map: same depth format as the directional shadow atlas, created on first use and when the size changes.
+	const bool use_16_bits = light_storage->directional_shadow_is_16_bits();
+	if (cs.texture.is_null() || cs.texture_size != p_size || cs.texture_16_bits != use_16_bits) {
+		if (cs.texture.is_valid()) {
+			RD::get_singleton()->free_rid(cs.texture); // Frees the framebuffer that depends on it too.
+		}
+		RD::TextureFormat tf;
+		tf.format = RendererRD::LightStorage::get_shadow_atlas_depth_format(use_16_bits);
+		tf.width = p_size;
+		tf.height = p_size;
+		tf.usage_bits = RendererRD::LightStorage::get_shadow_atlas_depth_usage_bits();
+		cs.texture = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		RD::get_singleton()->set_resource_name(cs.texture, "Hikari character shadow");
+		Vector<RID> fb_textures;
+		fb_textures.push_back(cs.texture);
+		cs.framebuffer = RD::get_singleton()->framebuffer_create(fb_textures);
+		cs.texture_size = p_size;
+		cs.texture_16_bits = use_16_bits;
+	}
+
+	cs.projection = p_projection;
+	cs.transform = p_transform;
+	cs.farplane = p_farplane;
+	cs.size = p_size;
+	cs.casters = p_casters;
+	light_storage->light_instance_set_character_shadow(cs.light_instance, true, p_projection, p_transform, p_farplane, p_texel_size, p_size);
 }
 
 void RenderForwardMobile::_hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size) {
@@ -859,7 +912,7 @@ void RenderForwardMobile::_pre_opaque_render(RenderDataRD *p_render_data) {
 		}
 	}
 
-	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size();
+	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size() || _hikari_character_shadow_active();
 
 	//prepare shadow rendering
 	if (render_shadows) {
@@ -870,6 +923,11 @@ void RenderForwardMobile::_pre_opaque_render(RenderDataRD *p_render_data) {
 		//render directional shadows
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			_render_shadow_pass(p_render_data->render_shadows[p_render_data->directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->directional_shadows[i]].pass, p_render_data->render_shadows[p_render_data->directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, p_render_data->scene_data->cam_transform);
+		}
+		if (_hikari_character_shadow_active()) {
+			// Hikari character shadow: the characters only, in their own map (the cascades leave them out).
+			const uint32_t size = hikari_character_shadow.texture_size;
+			_render_shadow_append(hikari_character_shadow.framebuffer, *hikari_character_shadow.casters, hikari_character_shadow.projection, hikari_character_shadow.transform, hikari_character_shadow.farplane, 0, 0, false, false, false, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, Rect2i(0, 0, size, size), true, true, false, false, p_render_data->render_info, p_render_data->scene_data->cam_transform);
 		}
 		//render positional shadows
 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -3802,6 +3860,9 @@ RenderForwardMobile::~RenderForwardMobile() {
 	if (hikari_light_binner) {
 		memdelete(hikari_light_binner);
 		hikari_light_binner = nullptr;
+	}
+	if (hikari_character_shadow.texture.is_valid()) {
+		RD::get_singleton()->free_rid(hikari_character_shadow.texture);
 	}
 	if (hikari_empty_light_bins.is_valid()) {
 		RD::get_singleton()->free_rid(hikari_empty_light_bins);

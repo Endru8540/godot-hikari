@@ -90,4 +90,7 @@ struct DirectionalLightData {
 	vec2 uv_scale2;
 	vec2 uv_scale3;
 	vec2 uv_scale4;
+	// Hikari character shadow: view space to map, and (enabled, depth bias, normal bias, texel size in UV).
+	mat4 character_shadow_matrix;
+	vec4 character_shadow_params;
 };

@@ -899,6 +899,10 @@ public:
 		PagedArray<RID> voxel_gi_instances;
 		PagedArray<RID> mesh_instances;
 		PagedArray<RID> fog_volumes;
+		// Hikari: characters casting into their own shadow map, and their bounds.
+		PagedArray<RenderGeometryInstance *> character_shadow_casters;
+		AABB character_aabb;
+		bool has_character_aabb = false;
 
 		struct DirectionalShadow {
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
@@ -908,6 +912,8 @@ public:
 		PagedArray<RID> sdfgi_cascade_lights[SDFGI_MAX_CASCADES];
 
 		void clear() {
+			character_shadow_casters.clear();
+			has_character_aabb = false;
 			geometry_instances.clear();
 			lights.clear();
 			light_instances.clear();
@@ -933,6 +939,8 @@ public:
 		}
 
 		void reset() {
+			character_shadow_casters.reset();
+			has_character_aabb = false;
 			geometry_instances.reset();
 			lights.reset();
 			light_instances.reset();
@@ -958,6 +966,11 @@ public:
 		}
 
 		void append_from(InstanceCullResult &p_cull_result) {
+			character_shadow_casters.merge_unordered(p_cull_result.character_shadow_casters);
+			if (p_cull_result.has_character_aabb) {
+				character_aabb = has_character_aabb ? character_aabb.merge(p_cull_result.character_aabb) : p_cull_result.character_aabb;
+				has_character_aabb = true;
+			}
 			geometry_instances.merge_unordered(p_cull_result.geometry_instances);
 			lights.merge_unordered(p_cull_result.lights);
 			light_instances.merge_unordered(p_cull_result.light_instances);
@@ -984,6 +997,7 @@ public:
 		}
 
 		void init(PagedArrayPool<RID> *p_rid_pool, PagedArrayPool<RenderGeometryInstance *> *p_geometry_instance_pool, PagedArrayPool<Instance *> *p_instance_pool) {
+			character_shadow_casters.set_page_pool(p_geometry_instance_pool);
 			geometry_instances.set_page_pool(p_geometry_instance_pool);
 			light_instances.set_page_pool(p_rid_pool);
 			lights.set_page_pool(p_instance_pool);
@@ -1085,6 +1099,16 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
+	// Hikari: characters (geometry on the character layer, near the camera) cast the first sun's shadow into a
+	// high-resolution map of their own instead of its cascades (see RenderForwardMobile).
+	uint32_t character_shadow_layer_mask = 0;
+	real_t character_shadow_max_distance = 20.0;
+	uint32_t character_shadow_size = 2048;
+	RID character_shadow_light_instance;
+	Transform3D character_shadow_light_transform;
+
+	void _hikari_fit_character_shadow(const AABB &p_aabb, const Transform3D &p_light_transform, Projection &r_projection, Transform3D &r_transform, real_t &r_farplane, real_t &r_texel_size) const;
+
 	// Hikari: at most this many positional lights get their shadow rendered again per frame (0: no limit). Lights
 	// whose shadow waited longest go first; the others keep last frame's shadow.
 	uint32_t positional_shadow_update_budget = 0;
@@ -1159,6 +1183,10 @@ public:
 		const RendererSceneOcclusionCull::HZBuffer *occlusion_buffer;
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;
+		// Hikari character shadow: layer of the characters (0: off) and how far from the camera they get it.
+		uint32_t character_layer_mask = 0;
+		Vector3 character_center;
+		real_t character_max_distance_squared = 0;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);

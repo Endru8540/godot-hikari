@@ -108,6 +108,14 @@ private:
 
 		ShadowTransform shadow_transform[6];
 
+		// Hikari: characters' own shadow map for this directional light (set every frame by the renderer).
+		bool character_shadow = false;
+		Projection character_shadow_camera;
+		Transform3D character_shadow_transform;
+		float character_shadow_farplane = 0.0;
+		float character_shadow_texel_size = 0.0;
+		uint32_t character_shadow_size = 0;
+
 		AABB aabb;
 		RID self;
 		RID light;
@@ -224,6 +232,9 @@ private:
 		float uv_scale2[2];
 		float uv_scale3[2];
 		float uv_scale4[2];
+		// Hikari character shadow (view space to map), and: enabled, depth bias, normal bias, texel size in UV.
+		float character_shadow_matrix[16];
+		float character_shadow_params[4];
 	};
 
 	uint32_t max_directional_lights;
@@ -1177,6 +1188,10 @@ public:
 
 	virtual void shadow_atlas_update(RID p_atlas) override;
 	static RD::DataFormat get_shadow_atlas_depth_format(bool p_16_bits);
+
+	// Hikari: describes (or, with p_enabled false, removes) the character shadow map of a directional light instance.
+	void light_instance_set_character_shadow(RID p_light_instance, bool p_enabled, const Projection &p_camera = Projection(), const Transform3D &p_transform = Transform3D(), float p_farplane = 0.0, float p_texel_size = 0.0, uint32_t p_size = 0);
+	bool directional_shadow_is_16_bits() const { return directional_shadow.use_16_bits; }
 	static uint32_t get_shadow_atlas_depth_usage_bits();
 
 	/* DIRECTIONAL SHADOW */

@@ -3830,6 +3830,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/hikari/memory/transient_msaa", true);
 	GLOBAL_DEF_RST("rendering/hikari/memory/sparse_blend_shapes", true);
 	GLOBAL_DEF("rendering/hikari/memory/gpu_texture_streaming", true);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/character_shadow_layer", PROPERTY_HINT_RANGE, "0,20,1"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/hikari/shadows/character_shadow_max_distance", PROPERTY_HINT_RANGE, "1,200,0.1,suffix:m"), 20.0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/character_shadow_size", PROPERTY_HINT_RANGE, "256,8192,1"), 2048);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/positional_shadow_updates_per_frame", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 
 	// OpenGL limits
