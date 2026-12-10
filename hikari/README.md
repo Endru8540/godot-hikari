@@ -1,0 +1,61 @@
+# Hikari
+
+Hikari is a rendering method for this Godot fork, built on top of the Mobile renderer. It targets anime-style
+open-world games on phones and PCs: many positional lights without per-object limits, and lower video memory use
+on tile-based GPUs.
+
+Select it with `--rendering-method hikari`, or in `project.godot`:
+
+```ini
+[rendering]
+renderer/rendering_method="hikari"
+renderer/rendering_method.mobile="hikari"
+```
+
+Base: Godot 4.8 RC (`master` at `300b860b`, 2026-12-09).
+
+## What changed
+
+| Change | Applies to | Effect |
+| --- | --- | --- |
+| Z-binned light culling (`HikariLightBinner`) | Hikari | Omni, spot and area lights are culled per pixel from 1024 depth bins and 32x32 px tile bit masks (Drobot, SIGGRAPH 2017). No limit of 8 lights per object, no per-object light pairing on the CPU, no pipeline variants per light count. With subgroup support the walk is scalarized like Forward+. |
+| Transient MSAA buffers | Mobile, Hikari | Multisampled color and depth are created as transient attachments, so tile-based GPUs keep them in tile memory. |
+| Sparse blend shapes | Forward+, Mobile, Hikari | Per vertex, only the shapes that change it are stored. Readback rebuilds the exact dense data. |
+| GPU streaming steps | Forward+, Mobile, Hikari | Streamed textures copy resident mipmaps on the GPU. Dropping detail reads nothing from disk; adding detail reads only the new levels. |
+
+## Settings
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `rendering/hikari/memory/transient_msaa` | `true` | Requires depth resolve support for the depth buffer. Compositor effects cannot read the MSAA buffers. |
+| `rendering/hikari/memory/sparse_blend_shapes` | `true` | Used only when the sparse layout is under 75% of the dense one. |
+| `rendering/hikari/memory/gpu_texture_streaming` | `true` | Textures that need a format conversion keep the full reload. |
+
+## Verification (lavapipe, software Vulkan)
+
+All images were rendered by this build with `hikari/tests`. Pixel values are 8-bit sRGB.
+
+| Test | Result |
+| --- | --- |
+| 1, 5 lights on one floor; 1, 60 lights on small objects (<= 8 per object) | Hikari identical to Mobile (max difference 0-7 on 2 pixels) |
+| 96 lights on one floor | Hikari vs Forward+: max difference 9, mean 0.47. Mobile shows only 8 lights. |
+| Blend shapes, 60 shapes x 4096 vertices | 150 KiB instead of 4800 KiB; exact readback; render identical to dense (max 2) |
+| Streaming 512 px texture: mip 3 -> 4 -> 0 | GPU path identical to the full reload at every step; both steps done on the GPU |
+
+![Mobile, Hikari, Forward+ with 96 lights](lights_96_mobile_hikari_forwardplus.png)
+
+Not measured yet: frame times and memory on real devices (Nothing Phone 3a / Adreno 710, desktop GPU).
+lavapipe has no lazily allocated memory, so transient MSAA is exercised for correctness only.
+
+## Running the tests
+
+```sh
+cd hikari/tests/lights
+godot --path . --rendering-method hikari --script lights_test.gd -- out.png 96 spread
+godot --path . --rendering-method hikari --script blend_test.gd -- out.png 1 normalized
+python3 compare.py a.png b.png
+
+cd ../streaming
+godot --headless --path . --import
+godot --path . --rendering-method hikari --verbose --script stream_test.gd -- /tmp/stream 1
+```
