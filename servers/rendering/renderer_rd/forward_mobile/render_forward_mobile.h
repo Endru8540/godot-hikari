@@ -541,7 +541,11 @@ protected:
 				uint64_t material_id_hi : 8;
 
 				uint64_t material_id_lo : 24;
-				uint64_t shader_id : 32;
+				uint64_t shader_id : 31;
+				// Materials that discard fragments (alpha scissor, discard) are drawn after all others of the same
+				// priority: on tiled GPUs (Adreno's LRZ, for example) a discarding draw can turn off early depth
+				// rejection for the draws that follow it in the pass.
+				uint64_t uses_discard : 1;
 				uint64_t priority : 8;
 			};
 		} sort;
