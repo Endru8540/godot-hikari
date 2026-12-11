@@ -90,6 +90,49 @@ static func _skin_pose_transforms(p_instance: MeshInstance3D) -> Array:
 	return result
 
 
+## Merges the surfaces of p_mesh in place, for import (before LODs are generated). Returns how many were removed.
+static func merge_importer_mesh(p_mesh: ImporterMesh) -> int:
+	var groups := {}
+	var order: Array = []
+	for i in p_mesh.get_surface_count():
+		var material := p_mesh.get_surface_material(i)
+		var key := "%d:%d:%d" % [material.get_instance_id() if material else 0, p_mesh.get_surface_format(i), p_mesh.get_surface_primitive_type(i)]
+		if p_mesh.get_surface_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES or p_mesh.get_surface_lod_count(i) > 0:
+			key += ":%d" % i # Only triangle lists without LODs yet are joined.
+		if not groups.has(key):
+			groups[key] = []
+			order.push_back(key)
+		groups[key].push_back(i)
+	var removed := p_mesh.get_surface_count() - order.size()
+	if removed == 0:
+		return 0
+	var surfaces := []
+	for key in order:
+		var indices: Array = groups[key]
+		var first: int = indices[0]
+		var arrays := p_mesh.get_surface_arrays(first)
+		var blend_shapes := []
+		for b in p_mesh.get_blend_shape_count():
+			blend_shapes.push_back(p_mesh.get_surface_blend_shape_arrays(first, b))
+		for n in range(1, indices.size()):
+			var other: int = indices[n]
+			_append(arrays, p_mesh.get_surface_arrays(other))
+			for b in blend_shapes.size():
+				_append(blend_shapes[b], p_mesh.get_surface_blend_shape_arrays(other, b))
+		surfaces.push_back([p_mesh.get_surface_primitive_type(first), arrays, blend_shapes, p_mesh.get_surface_material(first), p_mesh.get_surface_name(first), _flags(p_mesh.get_surface_format(first))])
+	var names: Array[String] = []
+	for b in p_mesh.get_blend_shape_count():
+		names.push_back(p_mesh.get_blend_shape_name(b))
+	var mode := p_mesh.get_blend_shape_mode()
+	p_mesh.clear()
+	for blend_name in names:
+		p_mesh.add_blend_shape(blend_name)
+	p_mesh.set_blend_shape_mode(mode)
+	for surface in surfaces:
+		p_mesh.add_surface(surface[0], surface[1], surface[2], {}, surface[3], surface[4], surface[5])
+	return removed
+
+
 # Appends the arrays of another surface (same format) to p_arrays; indices are offset by the vertex count.
 static func _append(p_arrays: Array, p_other: Array) -> void:
 	var offset := (p_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() if p_arrays[Mesh.ARRAY_VERTEX] != null else 0

@@ -26,8 +26,13 @@ const SHADER_DIR := "res://hikari_toon/"
 ## rendering/hikari/shadows/character_shadow_layer), so it gets its own sharp sun shadow. Does nothing when the
 ## setting is 0 or missing (stock Godot).
 @export var character_shadow := true
+## Join the surfaces of each mesh that end up with the same material (HikariSurfaceMerge). VRoid hair has dozens of
+## surfaces with one material; joined, the character takes far fewer draw calls and skinning dispatches. Meshes
+## shared by several characters are merged once.
+@export var merge_surfaces := true
 
 static var _converted: Dictionary = {}
+static var _merged: Dictionary = {} # Source mesh and materials -> merged mesh.
 static var _shaders: Dictionary = {}
 
 var _skeleton: Skeleton3D
@@ -60,6 +65,24 @@ func _process(_delta: float) -> void:
 		face.set_instance_shader_parameter(&"head_right", right)
 
 
+func _merge(p_instance: MeshInstance3D) -> void:
+	var key := str(p_instance.mesh.get_instance_id())
+	for surface in p_instance.mesh.get_surface_count():
+		var material := p_instance.get_active_material(surface)
+		key += ":%d" % (material.get_instance_id() if material else 0)
+	if not _merged.has(key):
+		var before := p_instance.mesh
+		HikariSurfaceMerge.merge_mesh_instance(p_instance)
+		_merged[key] = p_instance.mesh if p_instance.mesh != before else null
+		return
+	var merged: Mesh = _merged[key]
+	if merged == null:
+		return # Nothing to merge in this mesh.
+	p_instance.mesh = merged
+	for surface in merged.get_surface_count():
+		p_instance.set_surface_override_material(surface, null)
+
+
 func _add_layer(node: Node, mask: int) -> void:
 	if node is VisualInstance3D:
 		(node as VisualInstance3D).layers |= mask
@@ -84,6 +107,8 @@ func _convert(node: Node) -> void:
 				var converted := _convert_material(source, kind)
 				if converted:
 					mesh_instance.set_surface_override_material(surface, converted)
+			if merge_surfaces:
+				_merge(mesh_instance)
 		if has_face:
 			_faces.push_back(mesh_instance)
 	for child in node.get_children():

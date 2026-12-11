@@ -18,7 +18,9 @@ func _ready() -> void:
 	sun.shadow_enabled = true
 	add_child(sun)
 	character = load("res://models/avatar_d.glb").instantiate()
-	character.add_child(HikariToonRig.new())
+	var rig := HikariToonRig.new()
+	rig.merge_surfaces = false # The test merges by itself, after a first render.
+	character.add_child(rig)
 	add_child(character)
 	var camera := Camera3D.new()
 	camera.fov = 35.0
