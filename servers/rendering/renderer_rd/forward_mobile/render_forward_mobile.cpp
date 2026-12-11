@@ -309,6 +309,46 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 			return FramebufferCacheRD::get_singleton()->get_cache_multipass(textures, passes, view_count);
 		} break;
 
+		case FB_CONFIG_RENDER_PASS_HIKARI_SURFACE: {
+			// Subpass 0: opaque objects write color and the surface buffer. Subpass 1: the sky writes color only, so
+			// its pipelines stay single-attachment. MSAA resolves the surface buffer after subpass 0 and color after 1.
+			RenderForwardMobile *renderer = RenderForwardMobile::get_singleton();
+			ERR_FAIL_COND_V(renderer == nullptr || renderer->hikari_fx == nullptr, RID());
+			Ref<RenderSceneBuffersRD> rb(render_buffers);
+			renderer->hikari_fx->ensure_surface(rb);
+
+			int surface_id = textures.size();
+			textures.push_back(use_msaa ? renderer->hikari_fx->get_surface_msaa(rb) : renderer->hikari_fx->get_surface(rb));
+			int surface_resolve_id = -1;
+			if (use_msaa) {
+				surface_resolve_id = textures.size();
+				textures.push_back(renderer->hikari_fx->get_surface(rb));
+			}
+
+			RD::FramebufferPass opaque_pass;
+			opaque_pass.color_attachments.push_back(0);
+			opaque_pass.color_attachments.push_back(surface_id);
+			opaque_pass.depth_attachment = 1;
+			if (use_msaa) {
+				opaque_pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
+				opaque_pass.resolve_attachments.push_back(surface_resolve_id);
+			}
+			passes.push_back(opaque_pass);
+
+			RD::FramebufferPass sky_pass;
+			sky_pass.color_attachments.push_back(0);
+			sky_pass.depth_attachment = 1;
+			if (use_msaa) {
+				sky_pass.resolve_attachments.push_back(color_buffer_id);
+				if (p_resolve_depth) {
+					sky_pass.depth_resolve_attachment = depth_buffer_id;
+				}
+			}
+			passes.push_back(sky_pass);
+
+			return FramebufferCacheRD::get_singleton()->get_cache_multipass(textures, passes, view_count);
+		} break;
+
 		case FB_CONFIG_RENDER_AND_POST_PASS: {
 			Size2i target_size = render_buffers->get_target_size();
 			Size2i internal_size = render_buffers->get_internal_size();
@@ -650,7 +690,10 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 		u.binding = 9;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID texture;
-		if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
+		if (p_render_list == RENDER_LIST_HIKARI_MOTION && hikari_fx_motion_depth.is_valid()) {
+			// Hikari FX motion vectors test visibility against the depth of the opaque pass.
+			texture = hikari_fx_motion_depth;
+		} else if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
 			texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
 		} else if (is_multiview) {
 			texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH);
@@ -816,6 +859,80 @@ void RenderForwardMobile::hikari_set_character_shadow(RID p_light_instance, cons
 	cs.size = p_size;
 	cs.casters = p_casters;
 	light_storage->light_instance_set_character_shadow(cs.light_instance, true, p_projection, p_transform, p_farplane, p_texel_size, p_size);
+}
+
+bool RenderForwardMobile::_hikari_fx_is_dynamic(const GeometryInstanceForwardMobile *p_instance) const {
+	// Same rule as Forward+: moved this frame, skinned or with blend shapes, particles, or a multimesh whose
+	// instances moved.
+	if (p_instance->prev_transform_change_frame == RSG::rasterizer->get_frame_number() || p_instance->mesh_instance.is_valid()) {
+		return true;
+	}
+	if (p_instance->flags_cache & INSTANCE_DATA_FLAG_PARTICLES) {
+		return true;
+	}
+	return (p_instance->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH) && RendererRD::MeshStorage::get_singleton()->_multimesh_uses_motion_vectors_offsets(p_instance->data->base);
+}
+
+uint32_t RenderForwardMobile::_hikari_fx_get_needs(const RenderDataRD *p_render_data, bool p_is_reflection_probe) const {
+	if (!hikari || p_is_reflection_probe || p_render_data->render_buffers.is_null() || p_render_data->scene_data->view_count > 1) {
+		return 0;
+	}
+	if (p_render_data->environment.is_valid() && environment_get_background(p_render_data->environment) == RSE::ENV_BG_CANVAS) {
+		// The canvas background is copied in the opaque subpass with a single-attachment pipeline.
+		return 0;
+	}
+	return HikariFX::get_needs();
+}
+
+RID RenderForwardMobile::_hikari_fx_get_depth(const RenderDataRD *p_render_data, bool p_use_msaa, bool p_supports_depth_resolve) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	ERR_FAIL_COND_V(rb.is_null(), RID());
+
+	if (!p_use_msaa || p_supports_depth_resolve) {
+		// The single-sample depth buffer, or the resolve target the opaque pass resolved MSAA depth into.
+		return rb->get_depth_texture();
+	}
+
+	// MSAA without depth resolve attachments: resolve into the back depth texture.
+	_render_buffers_ensure_depth_texture(p_render_data);
+	_render_buffers_copy_depth_texture(p_render_data, true);
+	return rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
+}
+
+void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, uint32_t p_needs, RID p_depth, bool p_reverse_cull, const SceneShaderForwardMobile::ShaderSpecialization &p_base_specialization, const RendererRD::MaterialStorage::Samplers &p_samplers) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	ERR_FAIL_COND(rb.is_null() || hikari_fx == nullptr);
+	if (p_depth.is_null()) {
+		return;
+	}
+
+	if (p_needs & HikariFX::NEED_HIZ) {
+		hikari_fx->build_hiz(rb, p_depth);
+	}
+
+	if (p_needs & HikariFX::NEED_VELOCITY) {
+		if (!rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
+			rb->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY, RenderSceneBuffersRD::get_velocity_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
+		}
+		RID velocity_fb = FramebufferCacheRD::get_singleton()->get_cache(rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY));
+
+		RENDER_TIMESTAMP("Hikari Motion Vectors");
+		RD::get_singleton()->draw_command_begin_label("Hikari Motion Vectors");
+
+		// (-1, -1): no moving object here, effects derive the motion from depth and the camera (Forward+ convention).
+		Vector<Color> clear_colors;
+		clear_colors.push_back(Color(-1, -1, 0, 0));
+
+		hikari_fx_motion_depth = p_depth;
+		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_HIKARI_MOTION, p_render_data, false, RID(), p_samplers, true);
+		hikari_fx_motion_depth = RID();
+
+		RenderList &motion = render_list[RENDER_LIST_HIKARI_MOTION];
+		RenderListParameters render_list_params(motion.elements.ptr(), motion.element_info.ptr(), motion.elements.size(), p_reverse_cull, PASS_MODE_MOTION_VECTORS, rp_uniform_set, p_base_specialization, false, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, 1);
+		_render_list_with_draw_list(&render_list_params, velocity_fb, RD::DRAW_CLEAR_ALL, clear_colors);
+
+		RD::get_singleton()->draw_command_end_label();
+	}
 }
 
 void RenderForwardMobile::_hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size) {
@@ -991,6 +1108,8 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 	Size2i screen_size;
 	RID framebuffer;
+	RID transparent_framebuffer; // Hikari FX: the framebuffer of the transparent pass, when it differs.
+	RID hikari_fx_depth; // Hikari FX: depth as a sampled texture, after the opaque pass.
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool merge_transparent_pass = true; // If true: we can do our transparent pass in the same pass as our opaque pass.
 	bool using_subpass_post_process = true; // If true: we can do our post processing in a subpass
@@ -1048,6 +1167,21 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	// Lightmaps need to be set up before _fill_render_list as it depends on them.
 	_setup_lightmaps(p_render_data, *p_render_data->lightmaps, p_render_data->scene_data->cam_transform);
 
+	// Hikari FX: the screen buffers the world effects need this frame. 0 runs the frame as one pass, as Mobile does.
+	const uint32_t hikari_fx_needs = _hikari_fx_get_needs(p_render_data, is_reflection_probe);
+	const bool hikari_fx_surface = hikari_fx_needs & HikariFX::NEED_SURFACE;
+	// The surface buffer and the motion vectors tell moving objects apart (INSTANCE_DATA_FLAGS_DYNAMIC).
+	hikari_fx_mark_dynamic = hikari_fx_needs & (HikariFX::NEED_SURFACE | HikariFX::NEED_VELOCITY);
+	if (hikari_fx_needs & HikariFX::NEED_VELOCITY) {
+		// The scene UBO then also carries the previous camera, which the motion vector pass projects with.
+		p_render_data->scene_data->calculate_motion_vectors = true;
+	}
+	if (hikari_fx_needs && hikari_fx == nullptr) {
+		hikari_fx = memnew(HikariFX);
+		scene_shader.enable_hikari_fx_shader_group();
+		print_verbose("Hikari: effect buffers enabled.");
+	}
+
 	// fill our render lists early so we can find out if we use various features
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR);
 	if (scene_state.used_opaque_stencil) {
@@ -1059,6 +1193,26 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 	uint32_t draw_calls = _fill_instance_data(RENDER_LIST_OPAQUE);
 	draw_calls += _fill_instance_data(RENDER_LIST_ALPHA);
+
+	render_list[RENDER_LIST_HIKARI_MOTION].clear();
+	if (hikari_fx_needs & HikariFX::NEED_VELOCITY) {
+		// The opaque elements of moving objects, in the same order, for their motion vectors.
+		RenderList &opaque = render_list[RENDER_LIST_OPAQUE];
+		RenderList &motion = render_list[RENDER_LIST_HIKARI_MOTION];
+		for (uint32_t i = 0; i < opaque.elements.size(); i++) {
+			if (_hikari_fx_is_dynamic(opaque.elements[i]->owner)) {
+				motion.elements.push_back(opaque.elements[i]);
+			}
+		}
+		_fill_instance_data(RENDER_LIST_HIKARI_MOTION);
+		if (OS::get_singleton()->get_environment("HIKARI_DEBUG_MV") == "1") {
+			uint32_t skinned = 0;
+			for (uint32_t i = 0; i < motion.elements.size(); i++) {
+				skinned += motion.elements[i]->owner->mesh_instance.is_valid();
+			}
+			print_line("MVLIST opaque " + itos(opaque.elements.size()) + " motion " + itos(motion.elements.size()) + " skinned " + itos(skinned));
+		}
+	}
 
 	if (p_render_data->render_info) {
 		// Draw calls of the color pass: one per surface, or per batch of equal surfaces with Hikari.
@@ -1117,10 +1271,25 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			resolve_depth_buffer = true;
 		}
 
+		if (hikari_fx_needs) {
+			// Hikari FX: the effects run between the opaque and the transparent pass, and read depth.
+			merge_transparent_pass = false;
+			using_subpass_post_process = false;
+			if (use_msaa) {
+				resolve_depth_buffer = true;
+			}
+			global_pipeline_data_required.use_hikari_fx = true;
+		}
+
 		if (using_subpass_post_process) {
 			// We can do all in one go.
 			framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_AND_POST_PASS, resolve_depth_buffer && supports_depth_resolve);
 			global_pipeline_data_required.use_subpass_post_pass = true;
+		} else if (hikari_fx_surface) {
+			// Opaque and sky subpasses with the surface buffer; transparent objects use the plain framebuffer.
+			framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS_HIKARI_SURFACE, resolve_depth_buffer && supports_depth_resolve);
+			transparent_framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS, resolve_depth_buffer && supports_depth_resolve);
+			global_pipeline_data_required.use_separate_post_pass = true;
 		} else {
 			// We separate things out.
 			framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS, resolve_depth_buffer && supports_depth_resolve);
@@ -1381,7 +1550,17 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			}
 		}
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, load_color ? RD::DRAW_CLEAR_DEPTH : (RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0, p_render_data->render_region, breadcrumb);
+		BitField<RD::DrawFlags> opaque_draw_flags = load_color ? RD::DRAW_CLEAR_DEPTH : (RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH);
+		if (hikari_fx_surface) {
+			// The surface buffer is fully written where there is geometry and never read where there is none (the
+			// effects skip sky pixels), so its previous contents are not loaded. Color attachments are counted in
+			// framebuffer order: color, color resolve (MSAA), surface, surface resolve (MSAA).
+			opaque_draw_flags.set_flag(RD::DrawFlags(RD::DRAW_IGNORE_COLOR_0 << (use_msaa ? 2 : 1)));
+			if (use_msaa) {
+				opaque_draw_flags.set_flag(RD::DrawFlags(RD::DRAW_IGNORE_COLOR_0 << 3));
+			}
+		}
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, opaque_draw_flags, c, 0.0f, 0, p_render_data->render_region, breadcrumb);
 		RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(framebuffer);
 
 		if (copy_canvas) {
@@ -1399,11 +1578,17 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, rp_uniform_set, base_specialization, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, !is_reflection_probe);
 			render_list_params.framebuffer_format = fb_format;
 			render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass(); // Should now always be 0.
+			render_list_params.hikari_surface = hikari_fx_surface;
 
 			_render_list(draw_list, fb_format, &render_list_params, 0, render_list_params.element_count);
 		}
 
 		RD::get_singleton()->draw_command_end_label(); //Render Opaque
+
+		if (hikari_fx_surface) {
+			// Sky subpass (color only).
+			draw_list = RD::get_singleton()->draw_list_switch_to_next_pass();
+		}
 
 		if (draw_sky || draw_sky_fog_only) {
 			RD::get_singleton()->draw_command_begin_label("Draw Sky");
@@ -1455,6 +1640,11 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 			RD::get_singleton()->draw_command_end_label(); // Render 3D Pass / Render Reflection Probe Pass
 
+			if (hikari_fx_needs) {
+				hikari_fx_depth = _hikari_fx_get_depth(p_render_data, use_msaa, supports_depth_resolve);
+				_hikari_fx_post_opaque(p_render_data, hikari_fx_needs, hikari_fx_depth, reverse_cull, base_specialization, samplers);
+			}
+
 			// rendering effects
 			if (ce_has_pre_transparent) {
 				_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, p_render_data);
@@ -1493,11 +1683,13 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				//_setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
 
 				RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, rp_uniform_set, base_specialization, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, !is_reflection_probe);
-				render_list_params.framebuffer_format = fb_format;
-				render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass(); // Should now always be 0.
+				const RID alpha_framebuffer = transparent_framebuffer.is_valid() ? transparent_framebuffer : framebuffer;
+				const RD::FramebufferFormatID alpha_fb_format = RD::get_singleton()->framebuffer_get_format(alpha_framebuffer);
+				render_list_params.framebuffer_format = alpha_fb_format;
 
-				draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_render_data->render_region, breadcrumb);
-				_render_list(draw_list, fb_format, &render_list_params, 0, render_list_params.element_count);
+				draw_list = RD::get_singleton()->draw_list_begin(alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_render_data->render_region, breadcrumb);
+				render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass(); // Should now always be 0.
+				_render_list(draw_list, alpha_fb_format, &render_list_params, 0, render_list_params.element_count);
 				RD::get_singleton()->draw_list_end();
 
 				RD::get_singleton()->draw_command_end_label(); // Render Transparent Pass
@@ -1525,6 +1717,11 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	}
 
 	_render_buffers_debug_draw(p_render_data);
+
+	if (hikari_fx_needs && hikari_fx_depth.is_valid()) {
+		hikari_fx->debug_draw(rb, hikari_fx_depth, p_render_data->scene_data->get_cam_projection(), p_render_data->scene_data->z_far);
+	}
+	hikari_fx_mark_dynamic = false;
 }
 
 /* these are being called from RendererSceneRenderRD::_pre_opaque_render */
@@ -2188,10 +2385,14 @@ void RenderForwardMobile::_update_render_base_uniform_set() {
 }
 
 RID RenderForwardMobile::_render_buffers_get_normal_texture(Ref<RenderSceneBuffersRD> p_render_buffers) {
-	return RID();
+	// Hikari FX: the surface buffer has the Forward+ normal-roughness layout, so the normal buffer debug view works.
+	return hikari_fx ? hikari_fx->get_surface(p_render_buffers) : RID();
 }
 
 RID RenderForwardMobile::_render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_render_buffers) {
+	if (hikari_fx && p_render_buffers.is_valid() && p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
+		return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY);
+	}
 	return RID();
 }
 
@@ -2264,6 +2465,9 @@ uint32_t RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, 
 		}
 
 		instance_data.flags = inst->flags_cache;
+		if (hikari_fx_mark_dynamic && _hikari_fx_is_dynamic(inst)) {
+			instance_data.flags |= INSTANCE_DATA_FLAGS_DYNAMIC;
+		}
 		instance_data.gi_offset = inst->gi_offset_cache;
 		instance_data.layer_mask = inst->layer_mask;
 		instance_data.instance_uniforms_ofs = uint32_t(inst->shader_uniforms_offset);
@@ -2721,7 +2925,9 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		switch (p_pass_mode) {
 			case PASS_MODE_COLOR:
 			case PASS_MODE_COLOR_TRANSPARENT: {
-				if (element_info.uses_lightmap) {
+				if (p_pass_mode == PASS_MODE_COLOR && p_params->hikari_surface) {
+					pipeline_key.version = element_info.uses_lightmap ? SceneShaderForwardMobile::SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE : SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE;
+				} else if (element_info.uses_lightmap) {
 					pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardMobile::SHADER_VERSION_LIGHTMAP_COLOR_PASS_MULTIVIEW : SceneShaderForwardMobile::SHADER_VERSION_LIGHTMAP_COLOR_PASS;
 				} else {
 					pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS_MULTIVIEW : SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS;
@@ -2739,7 +2945,7 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL;
 			} break;
 			case PASS_MODE_MOTION_VECTORS: {
-				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_MOTION_VECTORS_MULTIVIEW;
+				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardMobile::SHADER_VERSION_MOTION_VECTORS_MULTIVIEW : SceneShaderForwardMobile::SHADER_VERSION_MOTION_VECTORS;
 			}
 		}
 
@@ -2757,13 +2963,16 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		RID index_array_rd;
 		uint32_t ubershader_iterations = (disable_ubershaders ? 1 : 2);
 		bool pipeline_valid = false;
+		// Previous vertex attributes: only the XR (multiview) motion vectors read them. The Hikari FX motion vectors
+		// (single view) project the current vertex with the previous transform (HIKARI_MOTION_RIGID).
+		const bool motion_vector_inputs = p_pass_mode == PASS_MODE_MOTION_VECTORS && p_params->view_count > 1;
 		while (pipeline_key.ubershader < ubershader_iterations) {
 			// Skeleton and blend shape.
 			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.ubershader);
 			if (surf->owner->mesh_instance.is_valid()) {
-				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, emulate_point_size, vertex_array_rd, vertex_format);
+				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, motion_vector_inputs, emulate_point_size, vertex_array_rd, vertex_format);
 			} else {
-				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, emulate_point_size, vertex_array_rd, vertex_format);
+				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, motion_vector_inputs, emulate_point_size, vertex_array_rd, vertex_format);
 			}
 
 			pipeline_key.vertex_format_id = vertex_format;
@@ -3493,6 +3702,78 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, p_view_count, vrs_attachment);
 }
 
+// Hikari FX: format of FB_CONFIG_RENDER_PASS_HIKARI_SURFACE (see RenderBufferDataForwardMobile::get_color_fbs()).
+static RD::FramebufferFormatID _get_hikari_surface_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, RD::TextureSamples p_samples) {
+	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
+	const bool depth_resolve = multisampling && RD::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE);
+	RD::AttachmentFormat attachment;
+
+	thread_local Vector<RD::AttachmentFormat> attachments;
+	attachments.clear();
+
+	attachment.samples = p_samples;
+	attachment.format = p_color_format;
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false);
+	attachments.push_back(attachment); // 0: color.
+
+	attachment.format = RenderSceneBuffersRD::get_depth_format(false, multisampling, false);
+	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, false);
+	attachments.push_back(attachment); // 1: depth.
+
+	int32_t color_resolve = -1;
+	int32_t depth_resolve_id = -1;
+	if (multisampling) {
+		attachment.samples = RD::TEXTURE_SAMPLES_1;
+		attachment.format = p_color_format;
+		attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(true, false, false);
+		color_resolve = attachments.size();
+		attachments.push_back(attachment);
+		if (depth_resolve) {
+			attachment.format = RenderSceneBuffersRD::get_depth_format(true, false, false);
+			attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(true, false, false);
+			depth_resolve_id = attachments.size();
+			attachments.push_back(attachment);
+		}
+	}
+
+	attachment.samples = p_samples;
+	attachment.format = HikariFX::get_surface_format();
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false);
+	const int32_t surface = attachments.size();
+	attachments.push_back(attachment);
+	int32_t surface_resolve = -1;
+	if (multisampling) {
+		attachment.samples = RD::TEXTURE_SAMPLES_1;
+		attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(true, false, false);
+		surface_resolve = attachments.size();
+		attachments.push_back(attachment);
+	}
+
+	thread_local Vector<RD::FramebufferPass> passes;
+	passes.clear();
+
+	RD::FramebufferPass opaque_pass;
+	opaque_pass.color_attachments.push_back(0);
+	opaque_pass.color_attachments.push_back(surface);
+	opaque_pass.depth_attachment = 1;
+	if (multisampling) {
+		opaque_pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
+		opaque_pass.resolve_attachments.push_back(surface_resolve);
+	}
+	passes.push_back(opaque_pass);
+
+	RD::FramebufferPass sky_pass;
+	sky_pass.color_attachments.push_back(0);
+	sky_pass.depth_attachment = 1;
+	if (multisampling) {
+		sky_pass.resolve_attachments.push_back(color_resolve);
+		sky_pass.depth_resolve_attachment = depth_resolve_id;
+	}
+	passes.push_back(sky_pass);
+
+	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, 1);
+}
+
 static RD::FramebufferFormatID _get_reflection_probe_color_framebuffer_format_for_pipeline(bool p_storage) {
 	RD::AttachmentFormat attachment;
 	thread_local Vector<RD::AttachmentFormat> attachments;
@@ -3596,6 +3877,23 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 						_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 					}
 				}
+			}
+		}
+	}
+
+	if (p_global.use_hikari_fx && scene_shader.is_hikari_fx_shader_group_enabled()) {
+		// Opaque pass with the surface buffer (subpass 0).
+		// As the separate post pass framebuffers above: the color format follows hdr_start only.
+		for (uint32_t use_hdr = hdr_start; use_hdr < hdr_start + 1; use_hdr++) {
+			const RD::DataFormat buffers_color_format = use_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : _render_buffers_get_preferred_color_format();
+			pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE;
+			pipeline_key.framebuffer_format_id = _get_hikari_surface_framebuffer_format_for_pipeline(buffers_color_format, RD::TextureSamples(p_global.texture_samples));
+			pipeline_key.render_pass = 0;
+			_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+
+			if (p_global.use_lightmaps && p_surface.can_use_lightmap) {
+				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE;
+				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 			}
 		}
 	}
@@ -3870,6 +4168,10 @@ RenderForwardMobile::~RenderForwardMobile() {
 	if (hikari_light_binner) {
 		memdelete(hikari_light_binner);
 		hikari_light_binner = nullptr;
+	}
+	if (hikari_fx) {
+		memdelete(hikari_fx);
+		hikari_fx = nullptr;
 	}
 	if (hikari_character_shadow.texture.is_valid()) {
 		RD::get_singleton()->free_rid(hikari_character_shadow.texture);

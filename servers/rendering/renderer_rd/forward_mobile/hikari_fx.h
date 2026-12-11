@@ -1,0 +1,127 @@
+/**************************************************************************/
+/*  hikari_fx.h                                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/math/projection.h"
+#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_fx_debug.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_hiz.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+
+#define RB_SCOPE_HIKARI_FX SNAME("hikari_fx")
+#define RB_TEX_HIKARI_SURFACE SNAME("surface")
+#define RB_TEX_HIKARI_SURFACE_MSAA SNAME("surface_msaa")
+#define RB_TEX_HIKARI_HIZ SNAME("hiz")
+#define RB_TEX_HIKARI_VELOCITY SNAME("velocity")
+
+// Hikari FX: the screen buffers that the world effects (AO, SSR, fog, temporal anti-aliasing) read, on top of the
+// Mobile renderer's single render pass.
+//
+// When an effect needs them, the frame is split after the opaque and sky subpasses (see
+// RenderForwardMobile::_render_scene): the opaque pass also writes the surface buffer, depth is kept, and before the
+// transparent pass HikariFX builds the Hi-Z pyramid and the velocity of moving objects. With no effect enabled none
+// of this runs and the frame is the same single pass as before.
+//
+// Buffers, all at the internal 3D resolution unless noted:
+//  - depth: the depth buffer itself (resolved when MSAA is used).
+//  - surface: RGBA8, the Forward+ normal-roughness layout, so effects shared with Forward+ can read it unchanged:
+//    view-space normal * 0.5 + 0.5 in RGB, roughness * 127 / 255 in A, flipped (1 - A) for dynamic objects.
+//  - hiz: R32F, half resolution with mipmaps, the closest depth (the largest, depth is reversed) of each block.
+//  - velocity: RG16F, screen UV of the previous frame minus the current one for moving objects; (-1, -1) elsewhere,
+//    where effects derive it from depth and the camera motion (the Forward+ convention).
+class HikariFX {
+public:
+	enum Need : uint32_t {
+		NEED_DEPTH = 1 << 0,
+		NEED_SURFACE = 1 << 1,
+		NEED_HIZ = 1 << 2,
+		NEED_VELOCITY = 1 << 3,
+	};
+
+	enum DebugView {
+		DEBUG_VIEW_DISABLED,
+		DEBUG_VIEW_DEPTH,
+		DEBUG_VIEW_NORMALS,
+		DEBUG_VIEW_ROUGHNESS,
+		DEBUG_VIEW_HIZ,
+		DEBUG_VIEW_VELOCITY,
+		DEBUG_VIEW_MAX,
+	};
+
+	static constexpr uint32_t HIZ_MAX_LEVELS = 8;
+
+	HikariFX();
+	~HikariFX();
+
+	// Buffers the effects enabled for this frame need (a combination of Need). 0 means the frame runs as plain
+	// Mobile. Reads the project settings; effects add their own needs as they are implemented.
+	static uint32_t get_needs();
+
+	static RD::DataFormat get_surface_format() { return RD::DATA_FORMAT_R8G8B8A8_UNORM; }
+	// Creates the surface buffer (and its MSAA twin when MSAA is used) if missing.
+	void ensure_surface(Ref<RenderSceneBuffersRD> p_render_buffers);
+	RID get_surface(Ref<RenderSceneBuffersRD> p_render_buffers) const;
+	RID get_surface_msaa(Ref<RenderSceneBuffersRD> p_render_buffers) const;
+
+	// Builds the Hi-Z pyramid from p_depth (sampled, single sample, internal size).
+	void build_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth);
+	RID get_hiz(Ref<RenderSceneBuffersRD> p_render_buffers) const;
+	uint32_t get_hiz_levels(Ref<RenderSceneBuffersRD> p_render_buffers) const;
+
+	// Draws the debug view (if any) over the render target.
+	void debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far);
+
+private:
+	struct DebugPushConstant {
+		float inv_projection[16];
+		int32_t screen_size[2];
+		uint32_t view;
+		uint32_t hiz_level;
+		uint32_t has_surface;
+		float z_far;
+		uint32_t pad[2];
+	};
+
+	struct HizPushConstant {
+		int32_t source_size[2];
+		int32_t dest_size[2];
+	};
+
+	HikariHizShaderRD hiz_shader;
+	RID hiz_shader_version;
+	RID hiz_pipeline;
+
+	HikariFxDebugShaderRD debug_shader;
+	RID debug_shader_version;
+	PipelineCacheRD debug_pipeline;
+
+	static uint32_t _hiz_level_count(const Size2i &p_internal_size);
+};

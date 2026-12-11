@@ -3836,6 +3836,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/character_shadow_size", PROPERTY_HINT_RANGE, "256,8192,1"), 2048);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/positional_shadow_update_interval", PROPERTY_HINT_RANGE, "1,8,1"), 1);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/positional_shadow_updates_per_frame", PROPERTY_HINT_RANGE, "0,64,1"), 0);
+	GLOBAL_DEF("rendering/hikari/effects/force_buffers", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_view", PROPERTY_HINT_ENUM, "Disabled,Depth,Normals,Roughness,Hi-Z,Velocity"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_hiz_level", PROPERTY_HINT_RANGE, "0,7,1"), 0);
 
 	// OpenGL limits
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_renderable_elements", PROPERTY_HINT_RANGE, "1024,65536,1"), 65536);

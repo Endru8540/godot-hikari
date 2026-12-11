@@ -33,6 +33,7 @@
 #include "core/templates/hash_set.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
+#include "servers/rendering/renderer_rd/forward_mobile/hikari_fx.h"
 #include "servers/rendering/renderer_rd/forward_mobile/hikari_light_binner.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
@@ -69,6 +70,7 @@ private:
 		RENDER_LIST_OPAQUE, //used for opaque objects
 		RENDER_LIST_ALPHA, //used for transparent objects
 		RENDER_LIST_SECONDARY, //used for shadows and other objects
+		RENDER_LIST_HIKARI_MOTION, // Hikari FX: the moving opaque objects, for their motion vectors.
 		RENDER_LIST_MAX
 	};
 
@@ -87,6 +89,18 @@ private:
 	RID hikari_empty_light_bins; // Bound in place of the bins when not running Hikari.
 
 	void _hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size);
+
+	// Hikari FX: screen buffers for the world effects (see HikariFX).
+	HikariFX *hikari_fx = nullptr;
+	bool hikari_fx_mark_dynamic = false; // Set INSTANCE_DATA_FLAGS_DYNAMIC on moving objects this frame.
+	RID hikari_fx_motion_depth; // Depth texture bound for the motion vector pass.
+	// Needs (HikariFX::Need) of this frame, or 0 when the effects do not run for it (reflection probes, multiview,
+	// canvas background, plain Mobile).
+	uint32_t _hikari_fx_get_needs(const RenderDataRD *p_render_data, bool p_is_reflection_probe) const;
+	// Depth as a sampled texture after the opaque pass: the depth buffer, its resolve, or a copy.
+	RID _hikari_fx_get_depth(const RenderDataRD *p_render_data, bool p_use_msaa, bool p_supports_depth_resolve);
+	// Runs between the opaque and the transparent pass: Hi-Z and motion vectors.
+	void _hikari_fx_post_opaque(RenderDataRD *p_render_data, uint32_t p_needs, RID p_depth, bool p_reverse_cull, const SceneShaderForwardMobile::ShaderSpecialization &p_base_specialization, const RendererRD::MaterialStorage::Samplers &p_samplers);
 
 	// Hikari character shadow: a high-resolution map of the characters only, for the first sun (set by
 	// RendererSceneCull before each render through hikari_set_character_shadow()).
@@ -113,6 +127,9 @@ private:
 		enum FramebufferConfigType {
 			FB_CONFIG_RENDER_PASS, // Single pass framebuffer for normal rendering.
 			FB_CONFIG_RENDER_AND_POST_PASS, // Two subpasses, one for normal rendering, one for post processing.
+			// Hikari FX: two subpasses, opaque (color and surface buffer) and sky (color only). Transparent objects
+			// and post processing follow in their own passes.
+			FB_CONFIG_RENDER_PASS_HIKARI_SURFACE,
 			FB_CONFIG_MAX
 		};
 
@@ -170,6 +187,7 @@ private:
 		uint32_t element_offset = 0;
 		uint32_t subpass = 0;
 		bool use_material_feedback = false;
+		bool hikari_surface = false; // Opaque color pass that also writes the Hikari FX surface buffer.
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, RID p_render_pass_uniform_set, SceneShaderForwardMobile::ShaderSpecialization p_base_specialization, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -317,7 +335,7 @@ private:
 		static_assert(std::is_trivially_destructible_v<InstanceData>);
 		static_assert(std::is_trivially_constructible_v<InstanceData>);
 
-		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
+		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY"), MultiUmaBuffer<1u>("RENDER_LIST_HIKARI_MOTION") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
 
 		// !BAS! We need to change lightmaps, we're not going to do this with a buffer but pushing the used lightmap in
@@ -746,6 +764,7 @@ public:
 				uint32_t use_separate_post_pass : 1;
 				uint32_t use_hdr_render_target : 1;
 				uint32_t use_ldr_render_target : 1;
+				uint32_t use_hikari_fx : 1;
 			};
 		};
 	};
@@ -761,6 +780,8 @@ public:
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, SceneShaderForwardMobile::MaterialData *p_material, RID p_mat_src, RID p_mesh);
 	void _geometry_instance_add_surface(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, RID p_material, RID p_mesh);
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
+	// Hikari FX: whether an instance moves this frame (moved, skinned, blend shapes, particles, moving multimesh).
+	bool _hikari_fx_is_dynamic(const GeometryInstanceForwardMobile *p_instance) const;
 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, HashSet<SurfacePipelineData> *r_compiled = nullptr);

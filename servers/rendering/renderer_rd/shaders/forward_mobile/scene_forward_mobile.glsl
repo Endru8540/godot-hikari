@@ -75,7 +75,7 @@ layout(location = 10) in uvec4 bone_attrib;
 layout(location = 11) in vec4 weight_attrib;
 #endif
 
-#if defined(MODE_RENDER_MOTION_VECTORS)
+#if defined(MODE_RENDER_MOTION_VECTORS) && !defined(HIKARI_MOTION_RIGID)
 layout(location = 12) in vec4 previous_vertex_attrib;
 
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
@@ -784,12 +784,21 @@ void main() {
 	vec3 prev_binormal;
 #endif
 
+#ifdef HIKARI_MOTION_RIGID
+	// Hikari FX: the previous position is the current vertex under the previous transform and camera. Skeletal and
+	// blend shape deformation is not part of it (that would need the previous skinned vertices).
+#define HIKARI_PREV_VERTEX_ATTRIB vertex_angle_attrib
+#define HIKARI_PREV_NORMAL_ATTRIB axis_tangent_attrib
+#else
+#define HIKARI_PREV_VERTEX_ATTRIB previous_vertex_attrib
+#define HIKARI_PREV_NORMAL_ATTRIB previous_normal_attrib
+#endif
 	_unpack_vertex_attributes(
-			previous_vertex_attrib,
+			HIKARI_PREV_VERTEX_ATTRIB,
 			instances.data[draw_instance_index].compressed_aabb_position_pad.xyz,
 			instances.data[draw_instance_index].compressed_aabb_size_pad.xyz,
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-			previous_normal_attrib,
+			HIKARI_PREV_NORMAL_ATTRIB,
 #ifdef NORMAL_USED
 			prev_normal,
 #endif
@@ -1080,6 +1089,10 @@ layout(location = 1) out vec4 specular_buffer; //specular and SSS (subsurface sc
 #else
 
 layout(location = 0) out vec4 frag_color;
+#ifdef MODE_HIKARI_SURFACE
+// Hikari FX surface buffer, in the Forward+ normal-roughness layout (see HikariFX).
+layout(location = 1) out vec4 hikari_surface_output;
+#endif
 #endif // MODE_MULTIPLE_RENDER_TARGETS
 
 #endif // RENDER DEPTH
@@ -2714,7 +2727,19 @@ void main() {
 
 #endif //MODE_RENDER_DEPTH
 
+#ifdef MODE_HIKARI_SURFACE
+	{
+		// Roughness in 7 bits, flipped for dynamic objects, as Forward+ writes it.
+		float hikari_roughness = clamp(float(roughness), 0.0, 1.0) * (127.0 / 255.0);
+		if (bool(instances.data[draw_instance_index].flags & INSTANCE_FLAGS_DYNAMIC)) {
+			hikari_roughness = 1.0 - hikari_roughness;
+		}
+		hikari_surface_output = vec4(normalize(vec3(normal)) * 0.5 + 0.5, hikari_roughness);
+	}
+#endif
+
 #ifdef MODE_RENDER_MOTION_VECTORS
+#ifdef USE_MULTIVIEW
 	// These motion vectors are in NDC space (as opposed to screen space) to fit the OpenXR XR_FB_space_warp specification.
 	// https://registry.khronos.org/OpenXR/specs/1.0/html/xrspec.html#XR_FB_space_warp
 
@@ -2723,5 +2748,18 @@ void main() {
 	vec3 prev_ndc = prev_screen_position.xyz / prev_screen_position.w;
 	prev_ndc.y = -prev_ndc.y;
 	frag_color = vec4(ndc - prev_ndc, 0.0);
+#else
+	// Hikari FX motion vectors of moving objects, in the Forward+ layout: previous minus current screen UV,
+	// without the TAA jitter. The pass has no depth buffer of its own: a fragment is kept only where it is the visible
+	// surface, compared with the depth of the opaque pass (bound as the depth texture). Depth is reversed, so a
+	// hidden fragment has a smaller depth.
+	float hikari_scene_depth = texelFetch(sampler2D(depth_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0).r;
+	if (gl_FragCoord.z < hikari_scene_depth - max(1e-6, hikari_scene_depth * 1e-3)) {
+		discard;
+	}
+	vec2 position_clip = (screen_position.xy / screen_position.w) - scene_data.taa_jitter;
+	vec2 prev_position_clip = (prev_screen_position.xy / prev_screen_position.w) - scene_data_block.prev_data.taa_jitter;
+	frag_color = vec4((prev_position_clip - position_clip) * 0.5, 0.0, 0.0);
+#endif
 #endif
 }

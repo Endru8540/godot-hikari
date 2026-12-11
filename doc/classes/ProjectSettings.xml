@@ -3128,6 +3128,21 @@
 		<member name="rendering/hikari/shadows/character_shadow_size" type="int" setter="" getter="" default="2048">
 			Hikari only. Size in pixels of the character shadow map (rounded to a power of two). It uses the depth format of the directional shadow atlas.
 		</member>
+		<member name="rendering/hikari/effects/debug_hiz_level" type="int" setter="" getter="" default="0">
+			Hikari only. The level of the Hi-Z pyramid that [member rendering/hikari/effects/debug_view] shows in its Hi-Z mode. Level [code]0[/code] has half the internal 3D resolution, each next level half of the previous one.
+		</member>
+		<member name="rendering/hikari/effects/debug_view" type="int" setter="" getter="" default="0">
+			Hikari only. Draws one of the screen buffers that the world effects read over the 3D view, to check them:
+			- [b]Depth[/b]: the depth buffer, darker with distance (logarithmic). The sky is dark blue.
+			- [b]Normals[/b]: the view-space normals of the surface buffer.
+			- [b]Roughness[/b]: the roughness of the surface buffer; moving objects are shown in orange.
+			- [b]Hi-Z[/b]: one level of the Hi-Z pyramid of the closest depth, see [member rendering/hikari/effects/debug_hiz_level].
+			- [b]Velocity[/b]: the motion of moving objects, direction as color and speed as brightness. Static surfaces are dark gray: the effects derive their motion from depth and the camera.
+			Enabling a view also enables the buffers it shows, which splits the frame into an opaque and a transparent pass.
+		</member>
+		<member name="rendering/hikari/effects/force_buffers" type="bool" setter="" getter="" default="false">
+			Hikari only. If [code]true[/code], the screen buffers that the world effects read (depth, surface, Hi-Z and the velocity of moving objects) are built every frame even when no effect uses them. This is meant for measuring their cost: it splits the frame into an opaque and a transparent pass, as the effects do.
+		</member>
 		<member name="rendering/hikari/shadows/positional_shadow_update_interval" type="int" setter="" getter="" default="1">
 			Hikari only. An omni, spot or area light whose shadow keeps changing (for example, because an animated character stands in its range) gets its shadow rendered again at most every this many frames. With [code]2[/code] or [code]3[/code], these shadows update at a half or a third of the frame rate, which saves most of their cost: on mobile GPUs an omni light's shadow is 6 cube faces and a copy into the atlas. A shadow that only changes once is still updated on the next frame it is allowed to. The default [code]1[/code] updates every frame.
 		</member>

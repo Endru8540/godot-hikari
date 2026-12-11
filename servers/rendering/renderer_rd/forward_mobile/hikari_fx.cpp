@@ -1,0 +1,243 @@
+/**************************************************************************/
+/*  hikari_fx.cpp                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "hikari_fx.h"
+
+#include "core/config/project_settings.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+HikariFX::HikariFX() {
+	Vector<String> modes;
+	modes.push_back("");
+
+	hiz_shader.initialize(modes);
+	hiz_shader_version = hiz_shader.version_create();
+	hiz_pipeline = RD::get_singleton()->compute_pipeline_create(hiz_shader.version_get_shader(hiz_shader_version, 0));
+
+	debug_shader.initialize(modes);
+	debug_shader_version = debug_shader.version_create();
+	debug_pipeline.setup(debug_shader.version_get_shader(debug_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
+}
+
+HikariFX::~HikariFX() {
+	debug_pipeline.clear();
+	debug_shader.version_free(debug_shader_version);
+	// The compute pipeline is freed with its shader.
+	hiz_shader.version_free(hiz_shader_version);
+}
+
+uint32_t HikariFX::get_needs() {
+	uint32_t needs = 0;
+
+	if (GLOBAL_GET_CACHED(bool, "rendering/hikari/effects/force_buffers")) {
+		needs |= NEED_DEPTH | NEED_SURFACE | NEED_HIZ | NEED_VELOCITY;
+	}
+
+	switch (GLOBAL_GET_CACHED(int, "rendering/hikari/effects/debug_view")) {
+		case DEBUG_VIEW_DEPTH:
+			needs |= NEED_DEPTH;
+			break;
+		case DEBUG_VIEW_NORMALS:
+		case DEBUG_VIEW_ROUGHNESS:
+			needs |= NEED_DEPTH | NEED_SURFACE;
+			break;
+		case DEBUG_VIEW_HIZ:
+			needs |= NEED_DEPTH | NEED_HIZ;
+			break;
+		case DEBUG_VIEW_VELOCITY:
+			needs |= NEED_DEPTH | NEED_VELOCITY;
+			break;
+		default:
+			break;
+	}
+
+	// Every buffer is built from depth.
+	return needs ? (needs | NEED_DEPTH) : 0;
+}
+
+void HikariFX::ensure_surface(Ref<RenderSceneBuffersRD> p_render_buffers) {
+	ERR_FAIL_COND(p_render_buffers.is_null());
+
+	if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE)) {
+		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE, get_surface_format(), RenderSceneBuffersRD::get_color_usage_bits(p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED, false, false));
+	}
+
+	if (p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA)) {
+		uint32_t usage = RenderSceneBuffersRD::get_color_usage_bits(false, true, false);
+		if (GLOBAL_GET_CACHED(bool, "rendering/hikari/memory/transient_msaa")) {
+			// Like the color buffer: only a render pass attachment, resolved inside the pass.
+			usage |= RD::TEXTURE_USAGE_TRANSIENT_BIT;
+		}
+		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA, get_surface_format(), usage, p_render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
+	}
+}
+
+RID HikariFX::get_surface(Ref<RenderSceneBuffersRD> p_render_buffers) const {
+	if (p_render_buffers.is_null() || !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE)) {
+		return RID();
+	}
+	return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE);
+}
+
+RID HikariFX::get_surface_msaa(Ref<RenderSceneBuffersRD> p_render_buffers) const {
+	if (p_render_buffers.is_null() || !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA)) {
+		return RID();
+	}
+	return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA);
+}
+
+uint32_t HikariFX::_hiz_level_count(const Size2i &p_internal_size) {
+	// Level 0 is half the internal size; stop once the largest side would drop below 8 texels.
+	Size2i size((p_internal_size.x + 1) / 2, (p_internal_size.y + 1) / 2);
+	uint32_t levels = 1;
+	while (levels < HIZ_MAX_LEVELS && MAX(size.x, size.y) >= 16) {
+		size = Size2i((size.x + 1) / 2, (size.y + 1) / 2);
+		levels++;
+	}
+	return levels;
+}
+
+void HikariFX::build_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth) {
+	ERR_FAIL_COND(p_render_buffers.is_null());
+	ERR_FAIL_COND(p_depth.is_null());
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+
+	const Size2i internal_size = p_render_buffers->get_internal_size();
+	const uint32_t levels = _hiz_level_count(internal_size);
+	const Size2i level0_size((internal_size.x + 1) / 2, (internal_size.y + 1) / 2);
+
+	if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_HIZ)) {
+		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_HIZ, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, level0_size, 1, levels);
+	}
+
+	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID shader = hiz_shader.version_get_shader(hiz_shader_version, 0);
+
+	RD::get_singleton()->draw_command_begin_label("Hikari Hi-Z");
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, hiz_pipeline);
+
+	Size2i source_size = internal_size;
+	RID source = p_depth;
+	for (uint32_t i = 0; i < levels; i++) {
+		RID dest = p_render_buffers->get_texture_slice(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_HIZ, 0, i);
+		Size2i dest_size = p_render_buffers->get_texture_slice_size(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_HIZ, i);
+
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source }));
+		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, Vector<RID>({ dest }));
+
+		HizPushConstant push_constant;
+		push_constant.source_size[0] = source_size.x;
+		push_constant.source_size[1] = source_size.y;
+		push_constant.dest_size[0] = dest_size.x;
+		push_constant.dest_size[1] = dest_size.y;
+
+		if (i > 0) {
+			RD::get_singleton()->compute_list_add_barrier(compute_list);
+		}
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_dest), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(HizPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, dest_size.x, dest_size.y, 1);
+
+		source = dest;
+		source_size = dest_size;
+	}
+
+	RD::get_singleton()->compute_list_end();
+	RD::get_singleton()->draw_command_end_label();
+}
+
+RID HikariFX::get_hiz(Ref<RenderSceneBuffersRD> p_render_buffers) const {
+	if (p_render_buffers.is_null() || !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_HIZ)) {
+		return RID();
+	}
+	return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_HIZ);
+}
+
+uint32_t HikariFX::get_hiz_levels(Ref<RenderSceneBuffersRD> p_render_buffers) const {
+	if (get_hiz(p_render_buffers).is_null()) {
+		return 0;
+	}
+	return _hiz_level_count(p_render_buffers->get_internal_size());
+}
+
+void HikariFX::debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far) {
+	const int view = GLOBAL_GET_CACHED(int, "rendering/hikari/effects/debug_view");
+	if (view <= DEBUG_VIEW_DISABLED || view >= DEBUG_VIEW_MAX || p_render_buffers.is_null() || p_depth.is_null()) {
+		return;
+	}
+
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+
+	RID render_target = p_render_buffers->get_render_target();
+	RID dest_fb = texture_storage->render_target_get_rd_framebuffer(render_target);
+	if (dest_fb.is_null()) {
+		return;
+	}
+
+	RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID hiz = get_hiz(p_render_buffers);
+	RID surface = get_surface(p_render_buffers);
+	RID velocity = p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY) ? p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY) : RID();
+
+	DebugPushConstant push_constant = {};
+	RendererRD::MaterialStorage::store_camera(p_projection.inverse(), push_constant.inv_projection);
+	const Size2i internal_size = p_render_buffers->get_internal_size();
+	push_constant.screen_size[0] = internal_size.x;
+	push_constant.screen_size[1] = internal_size.y;
+	push_constant.view = uint32_t(view);
+	push_constant.hiz_level = hiz.is_valid() ? MIN(uint32_t(GLOBAL_GET_CACHED(int, "rendering/hikari/effects/debug_hiz_level")), get_hiz_levels(p_render_buffers) - 1) : 0;
+	push_constant.has_surface = surface.is_valid();
+	push_constant.z_far = p_z_far;
+
+	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_depth }));
+	RD::Uniform u_hiz(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ sampler, hiz.is_valid() ? hiz : black }));
+	RD::Uniform u_surface(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ sampler, surface.is_valid() ? surface : black }));
+	RD::Uniform u_velocity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ sampler, velocity.is_valid() ? velocity : black }));
+
+	RID shader = debug_shader.version_get_shader(debug_shader_version, 0);
+
+	RD::get_singleton()->draw_command_begin_label("Hikari FX Debug");
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(dest_fb);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, debug_pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(dest_fb), false, RD::get_singleton()->draw_list_get_current_pass()));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_hiz, u_surface, u_velocity), 0);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(DebugPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
+	RD::get_singleton()->draw_command_end_label();
+}

@@ -55,6 +55,12 @@ public:
 		SHADER_VERSION_SHADOW_PASS_MULTIVIEW,
 		SHADER_VERSION_MOTION_VECTORS_MULTIVIEW,
 
+		// Hikari FX: the opaque color pass that also writes the surface buffer, and the motion vector pass of moving
+		// objects (the single-view twin of SHADER_VERSION_MOTION_VECTORS_MULTIVIEW).
+		SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE,
+		SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE,
+		SHADER_VERSION_MOTION_VECTORS,
+
 		SHADER_VERSION_MAX
 	};
 
@@ -79,6 +85,8 @@ public:
 		SHADER_GROUP_FP32_MULTIVIEW,
 		SHADER_GROUP_FP16,
 		SHADER_GROUP_FP16_MULTIVIEW,
+		SHADER_GROUP_FP32_HIKARI_FX,
+		SHADER_GROUP_FP16_HIKARI_FX,
 	};
 
 	struct ShaderSpecialization {
@@ -394,6 +402,9 @@ public:
 	void enable_fp16_shader_group();
 	void enable_multiview_shader_group();
 	bool is_multiview_shader_group_enabled() const;
+	// Hikari FX versions: compiled only once a frame first needs the effect buffers.
+	void enable_hikari_fx_shader_group();
+	bool is_hikari_fx_shader_group_enabled() const;
 	RID get_default_shader_rd(bool p_is_multiview = false);
 };
 
