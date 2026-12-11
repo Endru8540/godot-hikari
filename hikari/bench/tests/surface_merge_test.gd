@@ -22,7 +22,7 @@ func _ready() -> void:
 	add_child(character)
 	var camera := Camera3D.new()
 	camera.fov = 35.0
-	camera.position = Vector3(0.6, 1.3, -1.9)
+	camera.position = Vector3(0.6, 1.3, -1.9) * (float(OS.get_environment("MERGE_DISTANCE")) if OS.get_environment("MERGE_DISTANCE") != "" else 1.0)
 	add_child(camera)
 	camera.look_at(Vector3(0, 1.0, 0))
 
@@ -34,6 +34,8 @@ func _surface_count() -> int:
 
 func _process(_d: float) -> void:
 	frame += 1
+	if frame == 7 or frame == 15:
+		print("MERGE primitives ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), " draws ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 	if frame == 8:
 		get_viewport().get_texture().get_image().save_png("/tmp/merge_before.png")
 		var before := _surface_count()

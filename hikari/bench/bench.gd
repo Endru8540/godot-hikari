@@ -27,6 +27,11 @@ const STAGES := [
 	{"id": "msaa", "title": "5. + MSAA 4x"},
 	{"id": "upscale", "title": "6. Как в мобильных играх: 3D в 0.67 разрешения + FSR"},
 ]
+# Blend shapes of the VRoid sample face (its shapes are unnamed; found with tests/morph_sheet): eyes closed, and the
+# mouth shapes for A, I, U, E, O.
+const FACE_BLINK := 12
+const FACE_VOWELS := [26, 30, 31, 29, 28]
+
 # Extra stages with --diag, after the six: each turns one more thing off, to show what it costs. Not in the score.
 const DIAG_STAGES := [
 	{"id": "no_outline", "title": "7. (диагностика) без обводки", "diagnostic": true},
@@ -385,12 +390,20 @@ func _animate(p_time: float) -> void:
 		camera.position = Vector3(cos(angle) * 7.0, 2.1 + sin(p_time * 0.4) * 0.5, sin(angle) * 7.0)
 		camera.look_at(Vector3(0, 0.75, 0))
 
+	# Faces blink and talk, as in a game: a few shapes at a time. (Up to bench version 4 all 41 shapes moved at once,
+	# which made odd faces and cost more.)
 	for mesh_index in face_meshes.size() if animate_face else 0:
 		var mesh_instance := face_meshes[mesh_index]
-		var count: int = mesh_instance.mesh.get_blend_shape_count()
-		for shape in count:
-			var value: float = 0.5 + 0.5 * sin(p_time * 1.9 + shape * 0.83 + mesh_index * 1.3)
-			mesh_instance.set_blend_shape_value(shape, value * 0.6)
+		if mesh_instance.mesh.get_blend_shape_count() <= FACE_BLINK:
+			continue
+		var phase := mesh_index * 0.77
+		var blink := fmod(p_time + phase, 3.2)
+		mesh_instance.set_blend_shape_value(FACE_BLINK, clampf(1.0 - absf(blink - 0.08) / 0.08, 0.0, 1.0))
+		var syllable := (p_time + phase) / 0.18
+		var vowel: int = FACE_VOWELS[int(syllable) % FACE_VOWELS.size()]
+		var open := 0.6 * sin(fmod(syllable, 1.0) * PI)
+		for shape in FACE_VOWELS:
+			mesh_instance.set_blend_shape_value(shape, open if shape == vowel else 0.0)
 
 	for entry in skeleton_bones if animate_bones else []:
 		var swing: float = sin(p_time * 1.6 + float(entry["phase"])) * 0.12
@@ -504,7 +517,7 @@ func _finish() -> void:
 		"resolution": "%dx%d" % [get_viewport().get_visible_rect().size.x, get_viewport().get_visible_rect().size.y],
 		"score": score,
 		"score_fps": fps_score,
-		"bench_version": 4,
+		"bench_version": 5,
 		"object_count": object_count,
 		"worker_max_threads_setting": ProjectSettings.get_setting("threading/worker_pool/max_threads", -1),
 		"cpu_threads": OS.get_processor_count(),

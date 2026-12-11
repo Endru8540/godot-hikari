@@ -6,7 +6,11 @@ extends RefCounted
 ## sample avatar). Every surface costs a draw call in each pass (colour, outline, shadows) and, for skinned meshes,
 ## one skinning dispatch per frame; on mobile GPUs those many small dispatches cost more than the vertices.
 ## Merging keeps the look: vertices, skin weights and blend shapes are carried over; only surfaces with the same
-## material and the same vertex format are joined, in their original order.
+## material and the same vertex format are joined, in their original order. LODs are generated again for the merged
+## surfaces, as the scene importer does.
+
+## Normal merge angle for LOD generation, the scene importer's default.
+const LOD_NORMAL_MERGE_ANGLE := 20.0
 
 ## Merges the surfaces of p_instance's mesh in place. Surface override materials (as HikariToonRig sets them)
 ## count as the surface's material. Returns how many surfaces were removed.
@@ -18,7 +22,7 @@ static func merge_mesh_instance(p_instance: MeshInstance3D) -> int:
 	for i in source.get_surface_count():
 		var material := p_instance.get_surface_override_material(i)
 		materials.push_back(material if material != null else source.surface_get_material(i))
-	var merged := merge_mesh(source, materials)
+	var merged := merge_mesh(source, materials, _skin_pose_transforms(p_instance))
 	if merged == null:
 		return 0
 	var removed := source.get_surface_count() - merged.get_surface_count()
@@ -30,7 +34,9 @@ static func merge_mesh_instance(p_instance: MeshInstance3D) -> int:
 
 ## Returns a new mesh with the surfaces of p_mesh that share a material (p_materials[i] for surface i, or the
 ## surface's own material) and a vertex format joined, or null when nothing can be merged.
-static func merge_mesh(p_mesh: ArrayMesh, p_materials: Array[Material] = []) -> ArrayMesh:
+## p_skin_pose_transforms: for skinned meshes, the bind pose of each skin bind in the rest pose (as the importer
+## passes them to LOD generation), so LODs are simplified in the posed shape.
+static func merge_mesh(p_mesh: ArrayMesh, p_materials: Array[Material] = [], p_skin_pose_transforms: Array = []) -> ArrayMesh:
 	var groups := {} # Key -> surface indices, in order.
 	var order: Array = []
 	for i in p_mesh.get_surface_count():
@@ -45,11 +51,10 @@ static func merge_mesh(p_mesh: ArrayMesh, p_materials: Array[Material] = []) -> 
 	if order.size() == p_mesh.get_surface_count():
 		return null
 
-	var result := ArrayMesh.new()
-	result.blend_shape_mode = p_mesh.blend_shape_mode
+	var importer := ImporterMesh.new()
+	importer.set_blend_shape_mode(p_mesh.blend_shape_mode)
 	for b in p_mesh.get_blend_shape_count():
-		result.add_blend_shape(p_mesh.get_blend_shape_name(b))
-	result.custom_aabb = p_mesh.custom_aabb
+		importer.add_blend_shape(p_mesh.get_blend_shape_name(b))
 	for key in order:
 		var indices: Array = groups[key]
 		var first: int = indices[0]
@@ -61,12 +66,27 @@ static func merge_mesh(p_mesh: ArrayMesh, p_materials: Array[Material] = []) -> 
 			var other_blend := p_mesh.surface_get_blend_shape_arrays(other)
 			for b in blend_shapes.size():
 				_append(blend_shapes[b], other_blend[b])
-		var format := p_mesh.surface_get_format(first)
-		result.add_surface_from_arrays(p_mesh.surface_get_primitive_type(first), arrays, blend_shapes, {}, _flags(format))
-		var surface := result.get_surface_count() - 1
 		var material: Material = p_materials[first] if first < p_materials.size() and p_materials[first] != null else p_mesh.surface_get_material(first)
-		result.surface_set_material(surface, material)
-		result.surface_set_name(surface, p_mesh.surface_get_name(first))
+		importer.add_surface(p_mesh.surface_get_primitive_type(first), arrays, blend_shapes, {}, material, p_mesh.surface_get_name(first), _flags(p_mesh.surface_get_format(first)))
+	importer.generate_lods(LOD_NORMAL_MERGE_ANGLE, 0.0, p_skin_pose_transforms)
+	var result := importer.get_mesh()
+	result.custom_aabb = p_mesh.custom_aabb
+	return result
+
+
+# The bind poses in the skeleton's rest pose, as ResourceImporterScene builds them for LOD generation.
+static func _skin_pose_transforms(p_instance: MeshInstance3D) -> Array:
+	var result := []
+	var skin := p_instance.skin
+	var skeleton := p_instance.get_node_or_null(p_instance.skeleton) as Skeleton3D
+	if skin == null or skeleton == null:
+		return result
+	for i in skin.get_bind_count():
+		var bind_name := skin.get_bind_name(i)
+		var bone := skeleton.find_bone(bind_name) if not String(bind_name).is_empty() else skin.get_bind_bone(i)
+		if bone < 0 or bone >= skeleton.get_bone_count():
+			return []
+		result.push_back(skeleton.get_bone_global_rest(bone) * skin.get_bind_pose(i))
 	return result
 
 
