@@ -27,7 +27,16 @@ const STAGES := [
 	{"id": "msaa", "title": "5. + MSAA 4x"},
 	{"id": "upscale", "title": "6. Как в мобильных играх: 3D в 0.67 разрешения + FSR"},
 ]
+# Extra stages with --diag, after the six: each turns one more thing off, to show what it costs. Not in the score.
+const DIAG_STAGES := [
+	{"id": "no_outline", "title": "7. (диагностика) без обводки", "diagnostic": true},
+	{"id": "no_face", "title": "8. (диагностика) + без блендшейпов лица", "diagnostic": true},
+	{"id": "no_bones", "title": "9. (диагностика) + без анимации костей", "diagnostic": true},
+]
 
+var stages: Array = STAGES.duplicate()
+var animate_face := true
+var animate_bones := true
 var warmup_sec := WARMUP_SEC
 var measure_sec := MEASURE_SEC
 var stage_index := -1
@@ -68,7 +77,7 @@ var only_stage := 0 # --stage=N: set up stages 1..N at once and measure only sta
 
 
 func _ready() -> void:
-	if OS.get_environment("HIKARI_BENCH_QUICK") == "1" or OS.get_cmdline_user_args().has("--quick"):
+	if OS.get_environment("HIKARI_BENCH_QUICK") == "1" or _bench_args().has("--quick"):
 		warmup_sec = 1.0
 		measure_sec = 2.0
 	Engine.max_fps = 0
@@ -86,17 +95,25 @@ func _ready() -> void:
 	_build_objects()
 	if only_stage > 0:
 		for i in only_stage - 1:
-			_apply_stage(STAGES[i]["id"])
+			_apply_stage(stages[i]["id"])
 		stage_index = only_stage - 2 # _next_stage() moves to stage only_stage - 1 (zero-based).
 	_next_stage()
 
 
-# Options after "--" on the command line: --res=1920x1080 (window size), --fullscreen, --objects=N (stage 4),
+# The benchmark's own options. Usually after "--"; Android's export arguments may drop the "--", so the engine's
+# list is read too (the engine ignores options it does not know).
+func _bench_args() -> PackedStringArray:
+	return OS.get_cmdline_args() + OS.get_cmdline_user_args()
+
+
+# Options after "--" on the command line: --res=1920x1080 (window size), --fullscreen, --objects=N (stage 4), --diag,
 # --stage=N (measure only stage N, with everything the stages before it added).
 func _apply_window_args() -> void:
-	for arg in OS.get_cmdline_user_args():
+	for arg in _bench_args():
 		if arg == "--fullscreen":
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+		elif arg == "--diag":
+			stages.append_array(DIAG_STAGES)
 		elif arg.begins_with("--stage="):
 			only_stage = clampi(arg.trim_prefix("--stage=").to_int(), 0, STAGES.size())
 		elif arg.begins_with("--objects="):
@@ -259,24 +276,37 @@ func _build_objects() -> void:
 
 func _next_stage() -> void:
 	if stage_started:
-		results.push_back(_summarize(STAGES[stage_index], samples))
+		results.push_back(_summarize(stages[stage_index], samples))
 	stage_started = true
 	stage_index += 1
 	stage_time = 0.0
 	samples = {"frame_ms": [], "cpu_ms": [], "gpu_ms": [], "process_ms": [], "draw_calls": [], "objects": [], "primitives": [], "video_mem": [], "texture_mem": [], "buffer_mem": [], "shadow_draw_calls": []}
 	gpu_passes = {}
 	gpu_pass_frames = 0
-	if stage_index >= STAGES.size() or (only_stage > 0 and stage_index >= only_stage):
+	if stage_index >= stages.size() or (only_stage > 0 and stage_index >= only_stage):
 		_finish()
 		return
 
-	print("HIKARI_BENCH_STAGE ", STAGES[stage_index]["id"]) # Marks the stage in logs, such as --gpu-profile output.
-	_apply_stage(STAGES[stage_index]["id"])
+	print("HIKARI_BENCH_STAGE ", stages[stage_index]["id"]) # Marks the stage in logs, such as --gpu-profile output.
+	_apply_stage(stages[stage_index]["id"])
 
 
 # Turns on what a stage adds; stages build on each other.
 func _apply_stage(p_id: String) -> void:
 	match p_id:
+		"no_outline":
+			for mesh_instance in find_children("*", "MeshInstance3D", true, false):
+				for surface in (mesh_instance as MeshInstance3D).get_surface_override_material_count():
+					var material := (mesh_instance as MeshInstance3D).get_surface_override_material(surface)
+					if material is ShaderMaterial:
+						material.next_pass = null
+		"no_face":
+			animate_face = false
+			for mesh_instance in face_meshes:
+				for shape in mesh_instance.mesh.get_blend_shape_count():
+					mesh_instance.set_blend_shape_value(shape, 0.0)
+		"no_bones":
+			animate_bones = false
 		"lights":
 			for light in lights:
 				light.visible = true
@@ -323,7 +353,7 @@ func _process(p_delta: float) -> void:
 
 	var phase := "прогрев" if stage_time <= warmup_sec else "замер"
 	hud.text = "%s\n%s %.0f / %.0f с\nFPS %.0f · кадр %.2f мс · CPU %.2f мс · GPU %.2f мс\nВызовов отрисовки %d · VRAM %.0f МиБ" % [
-		STAGES[stage_index]["title"], phase, stage_time, warmup_sec + measure_sec,
+		stages[stage_index]["title"], phase, stage_time, warmup_sec + measure_sec,
 		Engine.get_frames_per_second(), p_delta * 1000.0,
 		RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid),
 		RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid),
@@ -333,7 +363,7 @@ func _process(p_delta: float) -> void:
 
 	var shot_dir := OS.get_environment("HIKARI_BENCH_SHOTS")
 	if not shot_dir.is_empty() and stage_time - p_delta < warmup_sec and stage_time >= warmup_sec:
-		get_viewport().get_texture().get_image().save_png(shot_dir.path_join("stage_%d_%s.png" % [stage_index + 1, STAGES[stage_index]["id"]]))
+		get_viewport().get_texture().get_image().save_png(shot_dir.path_join("stage_%d_%s.png" % [stage_index + 1, stages[stage_index]["id"]]))
 
 	if stage_time >= warmup_sec + measure_sec:
 		_next_stage()
@@ -348,14 +378,14 @@ func _animate(p_time: float) -> void:
 		camera.position = Vector3(cos(angle) * 7.0, 2.1 + sin(p_time * 0.4) * 0.5, sin(angle) * 7.0)
 		camera.look_at(Vector3(0, 0.75, 0))
 
-	for mesh_index in face_meshes.size():
+	for mesh_index in face_meshes.size() if animate_face else 0:
 		var mesh_instance := face_meshes[mesh_index]
 		var count: int = mesh_instance.mesh.get_blend_shape_count()
 		for shape in count:
 			var value: float = 0.5 + 0.5 * sin(p_time * 1.9 + shape * 0.83 + mesh_index * 1.3)
 			mesh_instance.set_blend_shape_value(shape, value * 0.6)
 
-	for entry in skeleton_bones:
+	for entry in skeleton_bones if animate_bones else []:
 		var swing: float = sin(p_time * 1.6 + float(entry["phase"])) * 0.12
 		var skeleton: Skeleton3D = entry["skeleton"]
 		var rest: Quaternion = entry["rest"]
@@ -419,6 +449,7 @@ func _summarize(p_stage: Dictionary, p_samples: Dictionary) -> Dictionary:
 	var frame_p99 := _percentile(p_samples["frame_ms"], 0.99)
 	return {
 		"id": p_stage["id"],
+		"diagnostic": p_stage.get("diagnostic", false),
 		"title": p_stage["title"],
 		"frames": p_samples["frame_ms"].size(),
 		"fps_avg": 1000.0 / frame_avg if frame_avg > 0.0 else 0.0,
@@ -448,11 +479,12 @@ func _finish() -> void:
 	# The FPS score is what the screen actually showed.
 	var log_cost := 0.0
 	var log_fps := 0.0
-	for r in results:
+	var scored := results.filter(func(r): return not r["diagnostic"])
+	for r in scored:
 		log_cost += log(1000.0 / maxf(r["cost_ms_avg"], 0.001))
 		log_fps += log(maxf(r["fps_avg"], 0.001))
-	var score := int(round(10.0 * exp(log_cost / results.size())))
-	var fps_score := int(round(10.0 * exp(log_fps / results.size())))
+	var score := int(round(10.0 * exp(log_cost / maxi(scored.size(), 1))))
+	var fps_score := int(round(10.0 * exp(log_fps / maxi(scored.size(), 1))))
 
 	var info := {
 		"engine": Engine.get_version_info()["string"],
@@ -507,7 +539,7 @@ func _finish() -> void:
 			local_file.store_string(JSON.stringify(info, "\t"))
 	print("HIKARI_BENCH_RESULT ", JSON.stringify(info))
 	print("HIKARI_BENCH saved to ", ProjectSettings.globalize_path(path))
-	if OS.get_cmdline_user_args().has("--exit"):
+	if _bench_args().has("--exit"):
 		get_tree().quit()
 
 
