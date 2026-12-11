@@ -30,8 +30,9 @@ const STAGES := [
 # Extra stages with --diag, after the six: each turns one more thing off, to show what it costs. Not in the score.
 const DIAG_STAGES := [
 	{"id": "no_outline", "title": "7. (диагностика) без обводки", "diagnostic": true},
-	{"id": "no_face", "title": "8. (диагностика) + без блендшейпов лица", "diagnostic": true},
-	{"id": "no_bones", "title": "9. (диагностика) + без анимации костей", "diagnostic": true},
+	{"id": "merged", "title": "8. (диагностика) + поверхности с одним материалом объединены", "diagnostic": true},
+	{"id": "no_face", "title": "9. (диагностика) + без блендшейпов лица", "diagnostic": true},
+	{"id": "no_bones", "title": "10. (диагностика) + без анимации костей", "diagnostic": true},
 ]
 
 var stages: Array = STAGES.duplicate()
@@ -300,6 +301,12 @@ func _apply_stage(p_id: String) -> void:
 					var material := (mesh_instance as MeshInstance3D).get_surface_override_material(surface)
 					if material is ShaderMaterial:
 						material.next_pass = null
+		"merged":
+			var removed := 0
+			for character in characters:
+				for mesh_instance in character.find_children("*", "MeshInstance3D", true, false):
+					removed += HikariSurfaceMerge.merge_mesh_instance(mesh_instance)
+			print("HIKARI_BENCH merged surfaces: ", removed, " fewer")
 		"no_face":
 			animate_face = false
 			for mesh_instance in face_meshes:
