@@ -1112,6 +1112,7 @@ public:
 	// Hikari: at most this many positional lights get their shadow rendered again per frame (0: no limit). Lights
 	// whose shadow waited longest go first; the others keep last frame's shadow.
 	uint32_t positional_shadow_update_budget = 0;
+	uint32_t positional_shadow_update_interval = 1; // Frames between updates of a shadow that keeps changing.
 	LocalVector<InstanceLightData *> positional_shadow_candidates;
 
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);

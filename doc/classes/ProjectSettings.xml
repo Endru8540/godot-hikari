@@ -3128,6 +3128,9 @@
 		<member name="rendering/hikari/shadows/character_shadow_size" type="int" setter="" getter="" default="2048">
 			Hikari only. Size in pixels of the character shadow map (rounded to a power of two). It uses the depth format of the directional shadow atlas.
 		</member>
+		<member name="rendering/hikari/shadows/positional_shadow_update_interval" type="int" setter="" getter="" default="1">
+			Hikari only. An omni, spot or area light whose shadow keeps changing (for example, because an animated character stands in its range) gets its shadow rendered again at most every this many frames. With [code]2[/code] or [code]3[/code], these shadows update at a half or a third of the frame rate, which saves most of their cost: on mobile GPUs an omni light's shadow is 6 cube faces and a copy into the atlas. A shadow that only changes once is still updated on the next frame it is allowed to. The default [code]1[/code] updates every frame.
+		</member>
 		<member name="rendering/hikari/shadows/positional_shadow_updates_per_frame" type="int" setter="" getter="" default="0">
 			Hikari only. At most this many omni, spot and area lights get their shadow rendered again per frame. When more shadows need an update (for example, because animated characters move near many shadowed lights), the ones that waited longest go first and the others keep their previous shadow for a frame or a few. A light that needs a new place in the shadow atlas is always rendered. A deferred shadow lags behind moving objects, which can show as flicker in their self-shadowing, so the default is [code]0[/code] (no limit); a value such as [code]4[/code] suits scenes with many shadowed lights around animated characters.
 		</member>

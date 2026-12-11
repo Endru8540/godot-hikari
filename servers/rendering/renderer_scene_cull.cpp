@@ -3587,19 +3587,25 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		// Positional Shadows
 
 		const uint64_t shadow_frame = RSG::rasterizer->get_frame_number();
-		if (positional_shadow_update_budget > 0 && p_shadow_atlas.is_valid()) {
-			// Hikari budget: when more shadows need an update than the budget allows, the ones that waited longest go
-			// first. A deferred light keeps its shadow (and stays dirty), so no light waits more than a few frames.
-			// A light that needs a new place in the atlas is always rendered (shadow_atlas_update_light says so).
+		if ((positional_shadow_update_budget > 0 || positional_shadow_update_interval > 1) && p_shadow_atlas.is_valid()) {
+			// Hikari limits. Interval: a shadow rendered fewer than N frames ago waits, so lights that animated
+			// characters keep dirty update every Nth frame instead of every frame. Budget: when more shadows need an
+			// update than the budget allows, the ones that waited longest go first. A deferred light keeps its shadow
+			// (and stays dirty), so it is rendered again soon. A light that needs a new place in the atlas is always
+			// rendered (shadow_atlas_update_light says so).
 			positional_shadow_candidates.clear();
 			for (uint32_t i = 0; i < (uint32_t)scene_cull_result.lights.size(); i++) {
 				InstanceLightData *light = static_cast<InstanceLightData *>(scene_cull_result.lights[i]->base_data);
 				light->shadow_update_deferred = false;
 				if (light->is_shadow_dirty() && RSG::light_storage->light_instance_is_shadow_visible_at_position(light->instance, camera_position)) {
-					positional_shadow_candidates.push_back(light);
+					if (light->last_shadow_update_frame != 0 && shadow_frame - light->last_shadow_update_frame < positional_shadow_update_interval) {
+						light->shadow_update_deferred = true;
+					} else {
+						positional_shadow_candidates.push_back(light);
+					}
 				}
 			}
-			if (positional_shadow_candidates.size() > positional_shadow_update_budget) {
+			if (positional_shadow_update_budget > 0 && positional_shadow_candidates.size() > positional_shadow_update_budget) {
 				struct LongestWaitFirst {
 					_FORCE_INLINE_ bool operator()(const InstanceLightData *p_a, const InstanceLightData *p_b) const {
 						return p_a->last_shadow_update_frame < p_b->last_shadow_update_frame;
@@ -4651,6 +4657,7 @@ RendererSceneCull::RendererSceneCull() {
 		character_shadow_max_distance = GLOBAL_GET("rendering/hikari/shadows/character_shadow_max_distance");
 		character_shadow_size = Math::nearest_power_of_2_templated(uint32_t(MAX(256, int(GLOBAL_GET("rendering/hikari/shadows/character_shadow_size")))));
 		positional_shadow_update_budget = MAX(0, int(GLOBAL_GET("rendering/hikari/shadows/positional_shadow_updates_per_frame")));
+		positional_shadow_update_interval = MAX(1, int(GLOBAL_GET("rendering/hikari/shadows/positional_shadow_update_interval")));
 	}
 	thread_cull_threshold = MAX(thread_cull_threshold, (uint32_t)WorkerThreadPool::get_singleton()->get_thread_count()); //make sure there is at least one thread per CPU
 	RendererSceneOcclusionCull::HZBuffer::occlusion_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
