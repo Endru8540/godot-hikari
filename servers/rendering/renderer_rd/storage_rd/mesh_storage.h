@@ -43,6 +43,14 @@ namespace RendererRD {
 
 class MeshStorage : public RendererMeshStorage {
 public:
+	// Hikari FX: called by the renderer on frames that render motion vectors of moving objects, so skinned and
+	// blend shape meshes keep their previous vertices (as when a viewport uses TAA).
+	void hikari_request_motion_vectors(uint64_t p_frame) { hikari_motion_vectors_frame = p_frame; }
+
+private:
+	uint64_t hikari_motion_vectors_frame = 0;
+
+public:
 	enum DefaultRDBuffer {
 		DEFAULT_RD_BUFFER_VERTEX,
 		DEFAULT_RD_BUFFER_NORMAL,

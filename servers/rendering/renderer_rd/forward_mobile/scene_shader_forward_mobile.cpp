@@ -398,14 +398,17 @@ void SceneShaderForwardMobile::ShaderData::_create_pipeline(PipelineKey p_pipeli
 			multisample_state.enable_alpha_to_one = true;
 		}
 
-		if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE) {
+		if (p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS) {
+			// Hikari FX motion vectors replace the velocity: blending with their zero alpha would drop them.
+			blend_state = blend_state_opaque;
+		} else if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE) {
 			// Alpha-tested (opaque list) surfaces: the color blends as usual, the surface buffer is replaced.
 			blend_state = blend_state_blend;
 			blend_state.attachments.push_back(RD::PipelineColorBlendState::Attachment());
 			if (depth_draw == DEPTH_DRAW_OPAQUE && !uses_alpha_clip) {
 				depth_stencil_state.enable_depth_write = false;
 			}
-		} else if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS || p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS) {
+		} else if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS || p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS_MULTIVIEW) {
 			blend_state = blend_state_blend;
 			if (depth_draw == DEPTH_DRAW_OPAQUE && !uses_alpha_clip) {
 				// Alpha does not write to depth.
@@ -634,7 +637,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 				int shader_group_hikari_fx = fp16 ? SHADER_GROUP_FP16_HIKARI_FX : SHADER_GROUP_FP32_HIKARI_FX;
 				shader_versions.push_back(ShaderRD::VariantDefine(shader_group_hikari_fx, base_define + "\n#define MODE_HIKARI_SURFACE\n", false)); // SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE
 				shader_versions.push_back(ShaderRD::VariantDefine(shader_group_hikari_fx, base_define + "\n#define MODE_HIKARI_SURFACE\n#define USE_LIGHTMAP\n", false)); // SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE
-				shader_versions.push_back(ShaderRD::VariantDefine(shader_group_hikari_fx, base_define + "\n#define MODE_RENDER_MOTION_VECTORS\n#define HIKARI_MOTION_RIGID\n", false)); // SHADER_VERSION_MOTION_VECTORS
+				shader_versions.push_back(ShaderRD::VariantDefine(shader_group_hikari_fx, base_define + "\n#define MODE_RENDER_MOTION_VECTORS\n", false)); // SHADER_VERSION_MOTION_VECTORS
 			}
 		}
 

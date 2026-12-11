@@ -1374,6 +1374,8 @@ void MeshStorage::update_mesh_instances() {
 	//process skeletons and blend shapes
 	uint64_t frame = RSG::rasterizer->get_frame_number();
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
+	// Hikari FX motion vectors (requested by the renderer in the last frames) also need the previous skinned vertices.
+	uses_motion_vectors = uses_motion_vectors || (hikari_motion_vectors_frame != 0 && frame - hikari_motion_vectors_frame <= 2);
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
 	while (dirty_mesh_instance_arrays.first()) {

@@ -75,7 +75,7 @@ layout(location = 10) in uvec4 bone_attrib;
 layout(location = 11) in vec4 weight_attrib;
 #endif
 
-#if defined(MODE_RENDER_MOTION_VECTORS) && !defined(HIKARI_MOTION_RIGID)
+#if defined(MODE_RENDER_MOTION_VECTORS)
 layout(location = 12) in vec4 previous_vertex_attrib;
 
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
@@ -784,21 +784,12 @@ void main() {
 	vec3 prev_binormal;
 #endif
 
-#ifdef HIKARI_MOTION_RIGID
-	// Hikari FX: the previous position is the current vertex under the previous transform and camera. Skeletal and
-	// blend shape deformation is not part of it (that would need the previous skinned vertices).
-#define HIKARI_PREV_VERTEX_ATTRIB vertex_angle_attrib
-#define HIKARI_PREV_NORMAL_ATTRIB axis_tangent_attrib
-#else
-#define HIKARI_PREV_VERTEX_ATTRIB previous_vertex_attrib
-#define HIKARI_PREV_NORMAL_ATTRIB previous_normal_attrib
-#endif
 	_unpack_vertex_attributes(
-			HIKARI_PREV_VERTEX_ATTRIB,
+			previous_vertex_attrib,
 			instances.data[draw_instance_index].compressed_aabb_position_pad.xyz,
 			instances.data[draw_instance_index].compressed_aabb_size_pad.xyz,
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-			HIKARI_PREV_NORMAL_ATTRIB,
+			previous_normal_attrib,
 #ifdef NORMAL_USED
 			prev_normal,
 #endif

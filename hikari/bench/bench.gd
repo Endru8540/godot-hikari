@@ -40,6 +40,14 @@ const DIAG_STAGES := [
 	{"id": "no_bones", "title": "10. (диагностика) + без анимации костей", "diagnostic": true},
 ]
 
+# Extra stages with --fx, after the six (and --diag): the Hikari world effects, each on top of the one before. Not in
+# the score. On other renderers the Hikari settings do nothing.
+const FX_STAGES := [
+	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
+]
+# Hikari debug views of the effect buffers, cycled by a button in the free camera (rendering/hikari/effects/debug_view).
+const FX_DEBUG_VIEWS := ["Обычный вид", "Глубина", "Нормали", "Шероховатость", "Hi-Z", "Скорость"]
+
 var stages: Array = STAGES.duplicate()
 var animate_face := true
 var animate_bones := true
@@ -67,6 +75,7 @@ var results_panel: PanelContainer
 var buttons: HBoxContainer
 var results_button: Button
 var resolution_button: Button
+var fx_view_button: Button
 
 var camera: Camera3D
 var sun: DirectionalLight3D
@@ -113,13 +122,15 @@ func _bench_args() -> PackedStringArray:
 
 
 # Options after "--" on the command line: --res=1920x1080 (window size), --fullscreen, --objects=N (stage 4), --diag,
-# --stage=N (measure only stage N, with everything the stages before it added).
+# --fx (Hikari effect stages), --stage=N (measure only stage N, with everything the stages before it added).
 func _apply_window_args() -> void:
 	for arg in _bench_args():
 		if arg == "--fullscreen":
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
 		elif arg == "--diag":
 			stages.append_array(DIAG_STAGES)
+		elif arg == "--fx":
+			stages.append_array(FX_STAGES)
 		elif arg.begins_with("--stage="):
 			only_stage = clampi(arg.trim_prefix("--stage=").to_int(), 0, STAGES.size())
 		elif arg.begins_with("--objects="):
@@ -319,6 +330,8 @@ func _apply_stage(p_id: String) -> void:
 					mesh_instance.set_blend_shape_value(shape, 0.0)
 		"no_bones":
 			animate_bones = false
+		"fx_buffers":
+			ProjectSettings.set_setting("rendering/hikari/effects/force_buffers", true)
 		"lights":
 			for light in lights:
 				light.visible = true
@@ -517,7 +530,7 @@ func _finish() -> void:
 		"resolution": "%dx%d" % [get_viewport().get_visible_rect().size.x, get_viewport().get_visible_rect().size.y],
 		"score": score,
 		"score_fps": fps_score,
-		"bench_version": 5,
+		"bench_version": 6,
 		"object_count": object_count,
 		"worker_max_threads_setting": ProjectSettings.get_setting("threading/worker_pool/max_threads", -1),
 		"cpu_threads": OS.get_processor_count(),
@@ -596,6 +609,9 @@ func _build_hud() -> void:
 	resolution_button = _add_button("3D: 100%")
 	resolution_button.visible = false
 	resolution_button.pressed.connect(_toggle_resolution)
+	fx_view_button = _add_button(FX_DEBUG_VIEWS[0])
+	fx_view_button.visible = false
+	fx_view_button.pressed.connect(_cycle_fx_view)
 	var again := _add_button("Заново")
 	again.pressed.connect(func(): get_tree().reload_current_scene())
 
@@ -616,6 +632,7 @@ func _toggle_free_camera() -> void:
 	free_camera = not free_camera
 	results_button.visible = free_camera
 	resolution_button.visible = free_camera
+	fx_view_button.visible = free_camera and RenderingServer.get_current_rendering_method() == "hikari"
 	_update_resolution_button()
 	if free_camera:
 		# Start from where the scripted camera is.
@@ -629,6 +646,14 @@ func _toggle_free_camera() -> void:
 		results_panel.visible = true
 		hud.text = results_text
 	(buttons.get_child(0) as Button).text = "Камера по кругу" if free_camera else "Осмотреть сцену"
+
+
+# Next Hikari debug view of the effect buffers (depth, normals, roughness, Hi-Z, velocity), then back to the image.
+func _cycle_fx_view() -> void:
+	var view := (int(ProjectSettings.get_setting("rendering/hikari/effects/debug_view", 0)) + 1) % FX_DEBUG_VIEWS.size()
+	ProjectSettings.set_setting("rendering/hikari/effects/debug_view", view)
+	ProjectSettings.set_setting("rendering/hikari/effects/debug_hiz_level", 1)
+	fx_view_button.text = FX_DEBUG_VIEWS[view]
 
 
 func _toggle_resolution() -> void:

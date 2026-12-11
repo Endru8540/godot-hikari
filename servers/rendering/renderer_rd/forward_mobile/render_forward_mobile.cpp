@@ -911,6 +911,8 @@ void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, ui
 	}
 
 	if (p_needs & HikariFX::NEED_VELOCITY) {
+		RendererRD::MeshStorage::get_singleton()->hikari_request_motion_vectors(RSG::rasterizer->get_frame_number());
+
 		if (!rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
 			rb->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY, RenderSceneBuffersRD::get_velocity_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
 		}
@@ -2963,9 +2965,7 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		RID index_array_rd;
 		uint32_t ubershader_iterations = (disable_ubershaders ? 1 : 2);
 		bool pipeline_valid = false;
-		// Previous vertex attributes: only the XR (multiview) motion vectors read them. The Hikari FX motion vectors
-		// (single view) project the current vertex with the previous transform (HIKARI_MOTION_RIGID).
-		const bool motion_vector_inputs = p_pass_mode == PASS_MODE_MOTION_VECTORS && p_params->view_count > 1;
+		const bool motion_vector_inputs = p_pass_mode == PASS_MODE_MOTION_VECTORS;
 		while (pipeline_key.ubershader < ubershader_iterations) {
 			// Skeleton and blend shape.
 			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.ubershader);
