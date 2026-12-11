@@ -3181,7 +3181,6 @@ void RenderForwardMobile::_geometry_instance_add_surface_with_material(GeometryI
 	sdcache->sort.material_id_hi = (p_material_id & 0xFF000000) >> 24;
 	sdcache->sort.material_id_lo = (p_material_id & 0x00FFFFFF);
 	sdcache->sort.shader_id = p_shader_id;
-	sdcache->sort.uses_discard = (p_material->shader_data->uses_discard || p_material->shader_data->uses_alpha_clip || p_material->shader_data->uses_alpha_antialiasing) ? 1 : 0;
 	sdcache->sort.geometry_id = p_mesh.get_local_index();
 	sdcache->sort.priority = p_material->priority;
 
