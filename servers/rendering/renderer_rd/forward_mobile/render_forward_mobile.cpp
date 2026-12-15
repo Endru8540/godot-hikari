@@ -309,6 +309,21 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 			return FramebufferCacheRD::get_singleton()->get_cache_multipass(textures, passes, view_count);
 		} break;
 
+		case FB_CONFIG_RENDER_PASS_HIKARI_RESOLVED: {
+			ERR_FAIL_COND_V(!use_msaa, RID());
+			thread_local Vector<RID> resolved;
+			resolved.clear();
+			resolved.push_back(render_buffers->get_internal_texture());
+			resolved.push_back(render_buffers->get_depth_texture());
+			RD::FramebufferPass pass;
+			pass.color_attachments.push_back(0);
+			pass.depth_attachment = 1;
+			thread_local Vector<RD::FramebufferPass> resolved_passes;
+			resolved_passes.clear();
+			resolved_passes.push_back(pass);
+			return FramebufferCacheRD::get_singleton()->get_cache_multipass(resolved, resolved_passes, view_count);
+		} break;
+
 		case FB_CONFIG_RENDER_PASS_HIKARI_SURFACE: {
 			// Subpass 0: opaque objects write color and the surface buffer. Subpass 1: the sky writes color only, so
 			// its pipelines stay single-attachment. MSAA resolves the surface buffer after subpass 0 and color after 1.
@@ -1288,6 +1303,12 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			global_pipeline_data_required.use_hikari_fx = true;
 		}
 
+		if (hikari_fx_needs && use_msaa && supports_depth_resolve) {
+			// The transparent pass draws on the resolved color and depth, single sample, so the multisampled buffers stay
+			// in tile memory (transient) instead of being stored after the opaque pass and loaded again.
+			transparent_framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS_HIKARI_RESOLVED);
+		}
+
 		if (using_subpass_post_process) {
 			// We can do all in one go.
 			framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_AND_POST_PASS, resolve_depth_buffer && supports_depth_resolve);
@@ -1295,7 +1316,9 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 		} else if (hikari_fx_surface) {
 			// Opaque and sky subpasses with the surface buffer; transparent objects use the plain framebuffer.
 			framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS_HIKARI_SURFACE, resolve_depth_buffer && supports_depth_resolve);
-			transparent_framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS, resolve_depth_buffer && supports_depth_resolve);
+			if (transparent_framebuffer.is_null()) {
+				transparent_framebuffer = rb_data->get_color_fbs(RenderBufferDataForwardMobile::FB_CONFIG_RENDER_PASS, resolve_depth_buffer && supports_depth_resolve);
+			}
 			global_pipeline_data_required.use_separate_post_pass = true;
 		} else {
 			// We separate things out.
@@ -3725,40 +3748,25 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, p_view_count, vrs_attachment);
 }
 
-// Hikari FX: format of the transparent pass after the split, with MSAA (FB_CONFIG_RENDER_PASS with the depth resolve the
-// effects need). Without MSAA it is the plain render pass format, which the regular precompilation covers.
-static RD::FramebufferFormatID _get_hikari_transparent_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, RD::TextureSamples p_samples) {
-	const bool depth_resolve = RD::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE);
+// Hikari FX with MSAA: format of the transparent pass on the resolved buffers (FB_CONFIG_RENDER_PASS_HIKARI_RESOLVED).
+static RD::FramebufferFormatID _get_hikari_resolved_framebuffer_format_for_pipeline(RD::DataFormat p_color_format) {
 	RD::AttachmentFormat attachment;
 	thread_local Vector<RD::AttachmentFormat> attachments;
 	attachments.clear();
 
-	attachment.samples = p_samples;
-	attachment.format = p_color_format;
-	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false);
-	attachments.push_back(attachment);
-	attachment.format = RenderSceneBuffersRD::get_depth_format(false, true, false);
-	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(true, false);
-	attachments.push_back(attachment);
 	attachment.samples = RD::TEXTURE_SAMPLES_1;
 	attachment.format = p_color_format;
 	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(true, false, false);
 	attachments.push_back(attachment);
-	if (depth_resolve) {
-		attachment.format = RenderSceneBuffersRD::get_depth_format(true, false, false);
-		attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(true, false, false);
-		attachments.push_back(attachment);
-	}
+	attachment.format = RenderSceneBuffersRD::get_depth_format(true, false, false);
+	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(true, false, false);
+	attachments.push_back(attachment);
 
 	thread_local Vector<RD::FramebufferPass> passes;
 	passes.clear();
 	RD::FramebufferPass pass;
 	pass.color_attachments.push_back(0);
 	pass.depth_attachment = 1;
-	pass.resolve_attachments.push_back(2);
-	if (depth_resolve) {
-		pass.depth_resolve_attachment = 3;
-	}
 	passes.push_back(pass);
 	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, 1);
 }
@@ -3970,11 +3978,11 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 			}
 		}
 
-		if (p_surface.uses_transparent && p_global.texture_samples > RD::TEXTURE_SAMPLES_1) {
-			// Transparent objects after the split (with MSAA the framebuffer also resolves depth).
+		if (p_surface.uses_transparent && p_global.texture_samples > RD::TEXTURE_SAMPLES_1 && RD::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE)) {
+			// Transparent objects after the split, on the resolved buffers (MSAA).
 			const RD::DataFormat buffers_color_format = hdr_start ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : _render_buffers_get_preferred_color_format();
 			pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS;
-			pipeline_key.framebuffer_format_id = _get_hikari_transparent_framebuffer_format_for_pipeline(buffers_color_format, RD::TextureSamples(p_global.texture_samples));
+			pipeline_key.framebuffer_format_id = _get_hikari_resolved_framebuffer_format_for_pipeline(buffers_color_format);
 			pipeline_key.render_pass = 0;
 			_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 		}

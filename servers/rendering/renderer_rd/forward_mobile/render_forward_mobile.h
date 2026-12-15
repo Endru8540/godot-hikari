@@ -130,6 +130,8 @@ private:
 			// Hikari FX: two subpasses, opaque (color and surface buffer) and sky (color only). Transparent objects
 			// and post processing follow in their own passes.
 			FB_CONFIG_RENDER_PASS_HIKARI_SURFACE,
+			// Hikari FX with MSAA: the transparent pass on the resolved color and depth, single sample.
+			FB_CONFIG_RENDER_PASS_HIKARI_RESOLVED,
 			FB_CONFIG_MAX
 		};
 

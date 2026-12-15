@@ -888,6 +888,11 @@ uint32_t RenderSceneBuffersRD::get_depth_usage_bits(bool p_resolve, bool p_msaa,
 		} else if (RenderingDevice::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE)) {
 			// We're able to resolve depth in (sub)passes and we make use of this in our mobile renderer.
 			usage_bits |= RD::TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT;
+			if (OS::get_singleton()->get_current_rendering_method() == "hikari") {
+				// Hikari FX draws transparent objects on the resolved buffers, depth tested against the resolved depth,
+				// so the multisampled ones never leave tile memory (see RenderForwardMobile::_render_scene()).
+				usage_bits |= RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+			}
 		}
 	} else {
 		usage_bits |= RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
