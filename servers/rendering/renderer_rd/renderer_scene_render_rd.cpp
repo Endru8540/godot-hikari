@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
@@ -474,7 +475,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	SpatialUpscaler *spatial_upscaler = nullptr;
 	if (can_use_effects) {
 		if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
-			spatial_upscaler = fsr;
+			spatial_upscaler = fsr ? static_cast<SpatialUpscaler *>(fsr) : static_cast<SpatialUpscaler *>(fsr_raster);
 		} else if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
 #if METAL_ENABLED
 			spatial_upscaler = mfx_spatial;
@@ -1885,6 +1886,9 @@ void RendererSceneRenderRD::init() {
 	}
 	if (can_use_storage) {
 		fsr = memnew(RendererRD::FSR);
+	} else if (OS::get_singleton()->get_current_rendering_method() == "hikari") {
+		// Hikari render targets are not storage images: FSR 1 runs as raster passes.
+		fsr_raster = memnew(RendererRD::FSRRaster);
 	}
 #ifdef METAL_ENABLED
 	mfx_spatial = memnew(RendererRD::MFXSpatialEffect);
@@ -1903,6 +1907,9 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	memdelete(tone_mapper);
 	memdelete(vrs);
 	memdelete(fsr);
+	if (fsr_raster) {
+		memdelete(fsr_raster);
+	}
 #ifdef METAL_ENABLED
 	memdelete(mfx_spatial);
 #endif

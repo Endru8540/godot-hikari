@@ -159,7 +159,9 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
 			}
 
-			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) && (OS::get_singleton()->get_current_rendering_method() == "mobile" || OS::get_singleton()->get_current_rendering_method() == "hikari")) {
+			// Hikari runs FSR 1 as raster passes (RendererRD::FSRRaster); the temporal upscalers are not available there yet.
+			const bool is_hikari = OS::get_singleton()->get_current_rendering_method() == "hikari";
+			if (((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR && !is_hikari) || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) && (OS::get_singleton()->get_current_rendering_method() == "mobile" || is_hikari)) {
 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 				WARN_PRINT_ONCE("MetalFX temporal and FSR upscaling are not supported in the Mobile renderer. Falling back to bilinear scaling.");
@@ -1052,8 +1054,8 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 	ERR_FAIL_NULL(viewport);
 	const String rendering_method = OS::get_singleton()->get_current_rendering_method();
 	if (rendering_method != "forward_plus") {
-		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
-			WARN_PRINT_ONCE_ED("FSR1 3D scaling is only available when using the Forward+ renderer.");
+		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR && rendering_method != "hikari") {
+			WARN_PRINT_ONCE_ED("FSR1 3D scaling is only available when using the Forward+ and Hikari renderers.");
 			return;
 		}
 		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
