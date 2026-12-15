@@ -100,7 +100,7 @@ private:
 	// Depth as a sampled texture after the opaque pass: the depth buffer, its resolve, or a copy.
 	RID _hikari_fx_get_depth(const RenderDataRD *p_render_data, bool p_use_msaa, bool p_supports_depth_resolve);
 	// Runs between the opaque and the transparent pass: Hi-Z and motion vectors.
-	void _hikari_fx_post_opaque(RenderDataRD *p_render_data, uint32_t p_needs, RID p_depth, bool p_reverse_cull, const SceneShaderForwardMobile::ShaderSpecialization &p_base_specialization, const RendererRD::MaterialStorage::Samplers &p_samplers);
+	void _hikari_fx_post_opaque(RenderDataRD *p_render_data, uint32_t p_needs, RID p_depth, RID p_opaque_color, bool p_reverse_cull, const SceneShaderForwardMobile::ShaderSpecialization &p_base_specialization, const RendererRD::MaterialStorage::Samplers &p_samplers);
 
 	// Hikari character shadow: a high-resolution map of the characters only, for the first sun (set by
 	// RendererSceneCull before each render through hikari_set_character_shadow()).

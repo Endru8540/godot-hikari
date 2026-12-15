@@ -32,6 +32,7 @@
 
 #include "core/math/projection.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_fx_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_hiz.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_taa.glsl.gen.h"
@@ -75,6 +76,7 @@ public:
 		DEBUG_VIEW_ROUGHNESS,
 		DEBUG_VIEW_HIZ,
 		DEBUG_VIEW_VELOCITY,
+		DEBUG_VIEW_AO,
 		DEBUG_VIEW_MAX,
 	};
 
@@ -98,6 +100,19 @@ public:
 	void build_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth);
 	RID get_hiz(Ref<RenderSceneBuffersRD> p_render_buffers) const;
 	uint32_t get_hiz_levels(Ref<RenderSceneBuffersRD> p_render_buffers) const;
+
+	// AO (Environment.ssao_*): computed at half resolution from the Hi-Z and the surface buffer, then multiplied into
+	// p_color_target (the opaque color, before transparent objects). Needs NEED_DEPTH | NEED_SURFACE.
+	struct AOSettings {
+		float radius = 1.0;
+		float intensity = 1.0;
+		float power = 1.5;
+		float sharpness = 0.98;
+		int quality = 1; // 0 low, 1 medium, 2 high (rendering/hikari/effects/ao/quality).
+		bool exclude_dynamic = true;
+		uint32_t frame = 0; // Pattern rotation per frame, when TAA averages it.
+	};
+	void ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_color_target, const Projection &p_projection, const AOSettings &p_settings);
 
 	// TAA (Viewport.use_taa): resolves the internal color texture against its history, in place. p_reprojection maps
 	// the current clip position (without jitter) to the previous one; p_jitter is the current jitter in clip units.
@@ -145,6 +160,33 @@ private:
 		float history_valid;
 		float pad[2];
 	};
+
+	struct AOPushConstant {
+		float inv_projection[16];
+		float full_size[2];
+		float half_size[2];
+		float radius;
+		float intensity;
+		float power;
+		float sharpness;
+		uint32_t slices;
+		uint32_t steps;
+		uint32_t frame;
+		uint32_t flags;
+		float proj_scale;
+		float pad[3];
+	};
+
+	enum AOMode {
+		AO_MODE_AO,
+		AO_MODE_BLUR,
+		AO_MODE_APPLY,
+		AO_MODE_MAX,
+	};
+
+	HikariAoShaderRD ao_shader;
+	RID ao_shader_version;
+	PipelineCacheRD ao_pipelines[AO_MODE_MAX];
 
 	HikariTaaShaderRD taa_shader;
 	RID taa_shader_version;

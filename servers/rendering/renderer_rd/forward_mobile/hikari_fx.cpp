@@ -45,6 +45,27 @@ HikariFX::HikariFX() {
 	hiz_shader_version = hiz_shader.version_create();
 	hiz_pipeline = RD::get_singleton()->compute_pipeline_create(hiz_shader.version_get_shader(hiz_shader_version, 0));
 
+	{
+		Vector<String> ao_modes;
+		ao_modes.push_back("\n#define MODE_AO\n");
+		ao_modes.push_back("\n#define MODE_BLUR\n");
+		ao_modes.push_back("\n#define MODE_APPLY\n");
+		ao_shader.initialize(ao_modes);
+		ao_shader_version = ao_shader.version_create();
+
+		// Apply: color = color * ao (alpha kept).
+		RD::PipelineColorBlendState multiply = RD::PipelineColorBlendState::create_blend();
+		multiply.attachments.write[0].src_color_blend_factor = RD::BLEND_FACTOR_DST_COLOR;
+		multiply.attachments.write[0].dst_color_blend_factor = RD::BLEND_FACTOR_ZERO;
+		multiply.attachments.write[0].color_blend_op = RD::BLEND_OP_ADD;
+		multiply.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		multiply.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		multiply.attachments.write[0].alpha_blend_op = RD::BLEND_OP_ADD;
+		for (int i = 0; i < AO_MODE_MAX; i++) {
+			ao_pipelines[i].setup(ao_shader.version_get_shader(ao_shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), i == AO_MODE_APPLY ? multiply : RD::PipelineColorBlendState::create_disabled(), 0);
+		}
+	}
+
 	taa_shader.initialize(modes);
 	taa_shader_version = taa_shader.version_create();
 	taa_pipeline.setup(taa_shader.version_get_shader(taa_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
@@ -55,6 +76,10 @@ HikariFX::HikariFX() {
 }
 
 HikariFX::~HikariFX() {
+	for (int i = 0; i < AO_MODE_MAX; i++) {
+		ao_pipelines[i].clear();
+	}
+	ao_shader.version_free(ao_shader_version);
 	taa_pipeline.clear();
 	taa_shader.version_free(taa_shader_version);
 	debug_pipeline.clear();
@@ -198,6 +223,82 @@ uint32_t HikariFX::get_hiz_levels(Ref<RenderSceneBuffersRD> p_render_buffers) co
 	return _hiz_level_count(p_render_buffers->get_internal_size());
 }
 
+void HikariFX::ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_color_target, const Projection &p_projection, const AOSettings &p_settings) {
+	ERR_FAIL_COND(p_render_buffers.is_null() || p_depth.is_null() || p_color_target.is_null());
+	RID surface = get_surface(p_render_buffers);
+	ERR_FAIL_COND(surface.is_null());
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+
+	const Size2i full_size = p_render_buffers->get_internal_size();
+	const Size2i half_size = Size2i(MAX(1, (full_size.x + 1) / 2), MAX(1, (full_size.y + 1) / 2));
+	const StringName raw_name = SNAME("ao_raw");
+	const StringName blurred_name = SNAME("ao");
+	for (const StringName &name : { raw_name, blurred_name }) {
+		if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, name)) {
+			p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, name, RD::DATA_FORMAT_R16G16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, half_size);
+		}
+	}
+	RID raw = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, raw_name);
+	RID blurred = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, blurred_name);
+
+	// Quality: slices and steps per side. Low is meant for phones.
+	static const uint32_t quality_slices[3] = { 1, 2, 3 };
+	static const uint32_t quality_steps[3] = { 4, 4, 6 };
+	const int quality = CLAMP(p_settings.quality, 0, 2);
+
+	AOPushConstant push_constant = {};
+	RendererRD::MaterialStorage::store_camera(p_projection.inverse(), push_constant.inv_projection);
+	push_constant.full_size[0] = full_size.x;
+	push_constant.full_size[1] = full_size.y;
+	push_constant.half_size[0] = half_size.x;
+	push_constant.half_size[1] = half_size.y;
+	push_constant.radius = MAX(p_settings.radius, 0.01f);
+	push_constant.intensity = p_settings.intensity;
+	push_constant.power = p_settings.power;
+	push_constant.sharpness = CLAMP(p_settings.sharpness, 0.0f, 1.0f);
+	push_constant.slices = quality_slices[quality];
+	push_constant.steps = quality_steps[quality];
+	push_constant.frame = p_settings.frame;
+	push_constant.flags = p_settings.exclude_dynamic ? 1 : 0;
+	// Pixels per view unit at depth 1: half the viewport height times the vertical focal scale.
+	push_constant.proj_scale = 0.5f * full_size.y * Math::abs(p_projection.columns[1][1]);
+
+	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+
+	struct Pass {
+		AOMode mode;
+		RID depth;
+		RID ao_source;
+		RID target;
+	};
+	const Pass passes[3] = {
+		{ AO_MODE_AO, p_depth, black, raw },
+		{ AO_MODE_BLUR, p_depth, raw, blurred },
+		{ AO_MODE_APPLY, p_depth, blurred, p_color_target },
+	};
+
+	RD::get_singleton()->draw_command_begin_label("Hikari AO");
+	for (const Pass &pass : passes) {
+		RID shader = ao_shader.version_get_shader(ao_shader_version, pass.mode);
+		RID fb = FramebufferCacheRD::get_singleton()->get_cache(pass.target);
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest, pass.depth }));
+		RD::Uniform u_surface(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest, surface }));
+		RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest, pass.ao_source }));
+
+		// The apply pass blends into the existing color; the others overwrite every pixel.
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, pass.mode == AO_MODE_APPLY ? RD::DRAW_DEFAULT_ALL : RD::DRAW_IGNORE_COLOR_ALL);
+		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, ao_pipelines[pass.mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(fb), false, RD::get_singleton()->draw_list_get_current_pass()));
+		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_surface, u_ao), 0);
+		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(AOPushConstant));
+		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+		RD::get_singleton()->draw_list_end();
+	}
+	RD::get_singleton()->draw_command_end_label();
+}
+
 void HikariFX::taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter) {
 	ERR_FAIL_COND(p_render_buffers.is_null() || p_depth.is_null() || p_velocity.is_null());
 
@@ -281,6 +382,7 @@ void HikariFX::debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_dept
 	RID hiz = get_hiz(p_render_buffers);
 	RID surface = get_surface(p_render_buffers);
 	RID velocity = p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY) ? p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY) : RID();
+	RID ao_texture = p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, SNAME("ao")) ? p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, SNAME("ao")) : RID();
 
 	DebugPushConstant push_constant = {};
 	RendererRD::MaterialStorage::store_camera(p_projection.inverse(), push_constant.inv_projection);
@@ -297,13 +399,14 @@ void HikariFX::debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_dept
 	RD::Uniform u_hiz(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ sampler, hiz.is_valid() ? hiz : black }));
 	RD::Uniform u_surface(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ sampler, surface.is_valid() ? surface : black }));
 	RD::Uniform u_velocity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ sampler, velocity.is_valid() ? velocity : black }));
+	RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ sampler, ao_texture.is_valid() ? ao_texture : black }));
 
 	RID shader = debug_shader.version_get_shader(debug_shader_version, 0);
 
 	RD::get_singleton()->draw_command_begin_label("Hikari FX Debug");
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(dest_fb);
 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, debug_pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(dest_fb), false, RD::get_singleton()->draw_list_get_current_pass()));
-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_hiz, u_surface, u_velocity), 0);
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_hiz, u_surface, u_velocity, u_ao), 0);
 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(DebugPushConstant));
 	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
 	RD::get_singleton()->draw_list_end();

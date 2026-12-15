@@ -3837,7 +3837,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/positional_shadow_update_interval", PROPERTY_HINT_RANGE, "1,8,1"), 1);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/hikari/shadows/positional_shadow_updates_per_frame", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF("rendering/hikari/effects/force_buffers", false);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_view", PROPERTY_HINT_ENUM, "Disabled,Depth,Normals,Roughness,Hi-Z,Velocity"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/ao/quality", PROPERTY_HINT_ENUM, "Low (1 slice),Medium (2 slices),High (3 slices)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/ao/quality.mobile", PROPERTY_HINT_ENUM, "Low (1 slice),Medium (2 slices),High (3 slices)"), 0);
+	GLOBAL_DEF("rendering/hikari/effects/ao/exclude_dynamic", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_view", PROPERTY_HINT_ENUM, "Disabled,Depth,Normals,Roughness,Hi-Z,Velocity,Ambient Occlusion"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_hiz_level", PROPERTY_HINT_RANGE, "0,7,1"), 0);
 
 	// OpenGL limits

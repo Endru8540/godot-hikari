@@ -27,12 +27,14 @@ layout(set = 0, binding = 0) uniform sampler2D source_depth;
 layout(set = 0, binding = 1) uniform sampler2D source_hiz;
 layout(set = 0, binding = 2) uniform sampler2D source_surface;
 layout(set = 0, binding = 3) uniform sampler2D source_velocity;
+layout(set = 0, binding = 4) uniform sampler2D source_ao;
 
 #define VIEW_DEPTH 1
 #define VIEW_NORMALS 2
 #define VIEW_ROUGHNESS 3
 #define VIEW_HIZ 4
 #define VIEW_VELOCITY 5
+#define VIEW_AO 6
 
 layout(push_constant, std430) uniform Params {
 	mat4 inv_projection; // Clip (with the depth correction) to view space.
@@ -113,6 +115,10 @@ void main() {
 			vec2 dir = length(px) > 1e-4 ? normalize(px) : vec2(0.0);
 			color = vec3(0.5 + 0.5 * dir.x, 0.5 + 0.5 * dir.y, 0.5) * (0.25 + 0.75 * speed);
 		}
+	} else if (params.view == VIEW_AO) {
+		// The blurred half resolution AO (before the upsample, power, intensity and the exclusion of moving objects).
+		// Black if off.
+		color = vec3(clamp(texelFetch(source_ao, p >> 1, 0).r, 0.0, 1.0));
 	}
 
 	frag_color = vec4(color, 1.0);

@@ -45,9 +45,10 @@ const DIAG_STAGES := [
 const FX_STAGES := [
 	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
 	{"id": "fx_taa", "title": "FX-1. (эффекты) TAA вместо MSAA 4x", "diagnostic": true},
+	{"id": "fx_ao", "title": "FX-2. (эффекты) AO: контактные тени в половинном разрешении", "diagnostic": true},
 ]
 # Hikari debug views of the effect buffers, cycled by a button in the free camera (rendering/hikari/effects/debug_view).
-const FX_DEBUG_VIEWS := ["Обычный вид", "Глубина", "Нормали", "Шероховатость", "Hi-Z", "Скорость"]
+const FX_DEBUG_VIEWS := ["Обычный вид", "Глубина", "Нормали", "Шероховатость", "Hi-Z", "Скорость", "AO"]
 
 var stages: Array = STAGES.duplicate()
 var animate_face := true
@@ -80,6 +81,7 @@ var fx_view_button: Button
 
 var camera: Camera3D
 var sun: DirectionalLight3D
+var env: Environment
 var characters: Array[Node3D] = []
 var face_meshes: Array[MeshInstance3D] = []
 var skeleton_bones: Array[Dictionary] = []
@@ -147,7 +149,7 @@ func _apply_window_args() -> void:
 # --- Scene -------------------------------------------------------------------------------------------------
 
 func _build_world() -> void:
-	var env := Environment.new()
+	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky_material := ProceduralSkyMaterial.new()
 	sky_material.sky_top_color = Color(0.32, 0.5, 0.82)
@@ -337,6 +339,9 @@ func _apply_stage(p_id: String) -> void:
 			# As a mobile game would: TAA replaces MSAA (TAA is Forward+ and Hikari only).
 			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 			get_viewport().use_taa = true
+		"fx_ao":
+			# Defaults of Environment (radius 1 m, intensity 2); quality from rendering/hikari/effects/ao/quality.
+			env.ssao_enabled = true
 		"lights":
 			for light in lights:
 				light.visible = true

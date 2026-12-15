@@ -901,6 +901,9 @@ uint32_t RenderForwardMobile::_hikari_fx_get_needs(const RenderDataRD *p_render_
 	if (rb->get_use_taa()) {
 		needs |= HikariFX::NEED_DEPTH | HikariFX::NEED_VELOCITY;
 	}
+	if (p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment)) {
+		needs |= HikariFX::NEED_DEPTH | HikariFX::NEED_SURFACE;
+	}
 	return needs;
 }
 
@@ -919,7 +922,7 @@ RID RenderForwardMobile::_hikari_fx_get_depth(const RenderDataRD *p_render_data,
 	return rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
 }
 
-void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, uint32_t p_needs, RID p_depth, bool p_reverse_cull, const SceneShaderForwardMobile::ShaderSpecialization &p_base_specialization, const RendererRD::MaterialStorage::Samplers &p_samplers) {
+void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, uint32_t p_needs, RID p_depth, RID p_opaque_color, bool p_reverse_cull, const SceneShaderForwardMobile::ShaderSpecialization &p_base_specialization, const RendererRD::MaterialStorage::Samplers &p_samplers) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_COND(rb.is_null() || hikari_fx == nullptr);
 	if (p_depth.is_null()) {
@@ -928,6 +931,21 @@ void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, ui
 
 	if (p_needs & HikariFX::NEED_HIZ) {
 		hikari_fx->build_hiz(rb, p_depth);
+	}
+
+	if (p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment) && (p_needs & HikariFX::NEED_SURFACE)) {
+		RENDER_TIMESTAMP("Hikari AO");
+		const RID env = p_render_data->environment;
+		HikariFX::AOSettings settings;
+		settings.radius = environment_get_ssao_radius(env);
+		// Godot's intensity default is 2 (ASSAO scale): 2 means full strength here.
+		settings.intensity = environment_get_ssao_intensity(env) * 0.5f;
+		settings.power = environment_get_ssao_power(env);
+		settings.sharpness = environment_get_ssao_sharpness(env);
+		settings.quality = GLOBAL_GET_CACHED(int, "rendering/hikari/effects/ao/quality");
+		settings.exclude_dynamic = GLOBAL_GET_CACHED(bool, "rendering/hikari/effects/ao/exclude_dynamic");
+		settings.frame = rb->get_use_taa() ? uint32_t(RSG::rasterizer->get_frame_number()) : 0;
+		hikari_fx->ao(rb, p_depth, p_opaque_color, p_render_data->scene_data->get_cam_projection(), settings);
 	}
 
 	if (p_needs & HikariFX::NEED_VELOCITY) {
@@ -1672,7 +1690,10 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 			if (hikari_fx_needs) {
 				hikari_fx_depth = _hikari_fx_get_depth(p_render_data, use_msaa, supports_depth_resolve);
-				_hikari_fx_post_opaque(p_render_data, hikari_fx_needs, hikari_fx_depth, reverse_cull, base_specialization, samplers);
+				// The opaque color the effects write into: the resolved color when the transparent pass draws on it (no MSAA,
+				// or MSAA with depth resolve), else the multisampled color that the transparent pass continues.
+				const RID opaque_color = (!use_msaa || supports_depth_resolve) ? rb->get_internal_texture() : rb->get_color_msaa();
+				_hikari_fx_post_opaque(p_render_data, hikari_fx_needs, hikari_fx_depth, opaque_color, reverse_cull, base_specialization, samplers);
 			}
 
 			// rendering effects

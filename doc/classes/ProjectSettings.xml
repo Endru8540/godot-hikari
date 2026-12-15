@@ -3128,6 +3128,15 @@
 		<member name="rendering/hikari/shadows/character_shadow_size" type="int" setter="" getter="" default="2048">
 			Hikari only. Size in pixels of the character shadow map (rounded to a power of two). It uses the depth format of the directional shadow atlas.
 		</member>
+		<member name="rendering/hikari/effects/ao/exclude_dynamic" type="bool" setter="" getter="" default="true">
+			Hikari only. If [code]true[/code], moving objects (skinned characters, moving meshes) do not receive the ambient occlusion of [member Environment.ssao_enabled]: they still cast it on the ground and walls around them, but their own toon shading stays clean.
+		</member>
+		<member name="rendering/hikari/effects/ao/quality" type="int" setter="" getter="" default="1">
+			Hikari only. Quality of the ambient occlusion of [member Environment.ssao_enabled], computed at half resolution: [b]Low[/b] traces 1 direction with 4 steps per side, [b]Medium[/b] 2 directions with 4 steps, [b]High[/b] 3 directions with 6 steps. With TAA the pattern also rotates every frame and TAA averages it.
+		</member>
+		<member name="rendering/hikari/effects/ao/quality.mobile" type="int" setter="" getter="" default="0">
+			Hikari only. Mobile override for [member rendering/hikari/effects/ao/quality].
+		</member>
 		<member name="rendering/hikari/effects/debug_hiz_level" type="int" setter="" getter="" default="0">
 			Hikari only. The level of the Hi-Z pyramid that [member rendering/hikari/effects/debug_view] shows in its Hi-Z mode. Level [code]0[/code] has half the internal 3D resolution, each next level half of the previous one.
 		</member>
@@ -3138,6 +3147,7 @@
 			- [b]Roughness[/b]: the roughness of the surface buffer; moving objects are shown in orange.
 			- [b]Hi-Z[/b]: one level of the Hi-Z pyramid of the closest depth, see [member rendering/hikari/effects/debug_hiz_level].
 			- [b]Velocity[/b]: the motion of moving objects, direction as color and speed as brightness. Static surfaces are dark gray: the effects derive their motion from depth and the camera.
+			- [b]Ambient Occlusion[/b]: the half resolution ambient occlusion of [member Environment.ssao_enabled], white where nothing is occluded. Black when the environment has it disabled.
 			Enabling a view also enables the buffers it shows, which splits the frame into an opaque and a transparent pass.
 		</member>
 		<member name="rendering/hikari/effects/force_buffers" type="bool" setter="" getter="" default="false">
