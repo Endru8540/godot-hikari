@@ -45,7 +45,11 @@ const DIAG_STAGES := [
 const FX_STAGES := [
 	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
 	{"id": "fx_taa", "title": "FX-1. (эффекты) TAA вместо MSAA 4x", "diagnostic": true},
-	{"id": "fx_ao", "title": "FX-2. (эффекты) AO: контактные тени в половинном разрешении", "diagnostic": true},
+]
+# Shelved effects, only with --fx-shelved: AO did not suit the anime look on the phone (flicker, hard edges) and cost
+# 2.3 ms there. The engine keeps it behind Environment.ssao_enabled, off unless a scene enables it.
+const FX_SHELVED_STAGES := [
+	{"id": "fx_ao", "title": "FX-2. (эффекты, отложено) AO: контактные тени в половинном разрешении", "diagnostic": true},
 ]
 # Hikari debug views of the effect buffers, cycled by a button in the free camera (rendering/hikari/effects/debug_view).
 const FX_DEBUG_VIEWS := ["Обычный вид", "Глубина", "Нормали", "Шероховатость", "Hi-Z", "Скорость", "AO"]
@@ -125,7 +129,7 @@ func _bench_args() -> PackedStringArray:
 
 
 # Options after "--" on the command line: --res=1920x1080 (window size), --fullscreen, --objects=N (stage 4), --diag,
-# --fx (Hikari effect stages), --stage=N (measure only stage N, with everything the stages before it added).
+# --fx (Hikari effect stages), --fx-shelved (effects set aside, after --fx), --stage=N (measure only stage N, with everything the stages before it added).
 func _apply_window_args() -> void:
 	for arg in _bench_args():
 		if arg == "--fullscreen":
@@ -134,6 +138,8 @@ func _apply_window_args() -> void:
 			stages.append_array(DIAG_STAGES)
 		elif arg == "--fx":
 			stages.append_array(FX_STAGES)
+		elif arg == "--fx-shelved":
+			stages.append_array(FX_SHELVED_STAGES)
 		elif arg.begins_with("--stage="):
 			only_stage = clampi(arg.trim_prefix("--stage=").to_int(), 0, STAGES.size())
 		elif arg.begins_with("--objects="):
