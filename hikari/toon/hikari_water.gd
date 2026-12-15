@@ -10,9 +10,8 @@ extends MeshInstance3D
 enum Quality { AUTO = -1, LOW, MEDIUM, HIGH }
 
 const SHADER := preload("res://hikari_toon/hikari_water.gdshader")
-const WAVES_A := preload("res://hikari_toon/water/waves_a.png")
-const WAVES_B := preload("res://hikari_toon/water/waves_b.png")
-const CAUSTICS := preload("res://hikari_toon/water/caustics.png")
+const WAVES_ANIM := preload("res://hikari_toon/water/waves_anim.png")
+const WAVES_DETAIL := preload("res://hikari_toon/water/waves_detail.png")
 
 ## Size of the plane, in meters.
 @export var size := Vector2(20, 20):
@@ -20,7 +19,8 @@ const CAUSTICS := preload("res://hikari_toon/water/caustics.png")
 		size = value
 		_update_mesh()
 
-## LOW: phones (short reflection rays, no finest wave layer). MEDIUM: phones and laptops. HIGH: desktop.
+## LOW: phones (shorter reflection rays, one wave scale, no colored caustic fringe or glitter stars).
+## MEDIUM: phones and laptops. HIGH: desktop.
 ## AUTO picks LOW on mobile and HIGH elsewhere.
 @export var quality := Quality.AUTO:
 	set(value):
@@ -39,9 +39,8 @@ func _ready() -> void:
 	if material == null:
 		var new_material := ShaderMaterial.new()
 		new_material.shader = SHADER
-		new_material.set_shader_parameter("waves_a", WAVES_A)
-		new_material.set_shader_parameter("waves_b", WAVES_B)
-		new_material.set_shader_parameter("caustics_tex", CAUSTICS)
+		new_material.set_shader_parameter("waves_anim", WAVES_ANIM)
+		new_material.set_shader_parameter("waves_detail", WAVES_DETAIL)
 		material = new_material
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_update_mesh()
@@ -68,14 +67,14 @@ func _update_quality() -> void:
 		level = Quality.LOW if OS.has_feature("mobile") else Quality.HIGH
 	match level:
 		Quality.LOW:
-			material.set_shader_parameter("ssr_steps", 10)
-			material.set_shader_parameter("ssr_refine_steps", 3)
+			material.set_shader_parameter("ssr_steps", 14)
+			material.set_shader_parameter("ssr_refine_steps", 5)
 			material.set_shader_parameter("fine_detail", false)
 		Quality.MEDIUM:
-			material.set_shader_parameter("ssr_steps", 14)
-			material.set_shader_parameter("ssr_refine_steps", 4)
+			material.set_shader_parameter("ssr_steps", 18)
+			material.set_shader_parameter("ssr_refine_steps", 6)
 			material.set_shader_parameter("fine_detail", true)
 		_:
-			material.set_shader_parameter("ssr_steps", 22)
-			material.set_shader_parameter("ssr_refine_steps", 5)
+			material.set_shader_parameter("ssr_steps", 28)
+			material.set_shader_parameter("ssr_refine_steps", 7)
 			material.set_shader_parameter("fine_detail", true)

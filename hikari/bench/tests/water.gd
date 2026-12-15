@@ -8,6 +8,9 @@ var views := [
 	["back_sun", Vector3(0, 2.2, 8.0), Vector3(0, 0.0, -2.0), Vector3(-40, 20, 0)],
 	["close", Vector3(5.2, 1.2, 5.2), Vector3(7.5, -0.6, 2.0), Vector3(-35, 150, 0)],
 	["high", Vector3(0, 9.0, 12.0), Vector3(0, -0.5, 0), Vector3(-30, 200, 0)],
+	["low", Vector3(1.5, 0.25, 7.0), Vector3(-5.0, -0.1, 4.5), Vector3(-25, 120, 0)],
+	["top", Vector3(0.5, 2.6, 7.6), Vector3(0.0, -1.0, 6.0), Vector3(-50, 30, 0)],
+	["glitter", Vector3(-7.0, 1.0, 0.5), Vector3(-5.0, -0.2, -6.0), Vector3(-14, 163, 0)],
 ]
 
 var frame := 0

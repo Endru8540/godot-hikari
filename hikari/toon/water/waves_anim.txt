@@ -1,0 +1,4 @@
+tile_m 4
+loop_s 6.4
+frames 64
+slope_scale 0.000111951

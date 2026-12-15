@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://7tb83wy3dgcf"
-path="res://.godot/imported/caustics.png-2319d32b979e574afe60bd80569c9d7a.ctex"
+uid="uid://dmyj0u0ln1qcy"
+path="res://.godot/imported/waves_detail.png-fc3358b8e458c36ca47855348118ed61.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://hikari_toon/water/caustics.png"
-dest_files=["res://.godot/imported/caustics.png-2319d32b979e574afe60bd80569c9d7a.ctex"]
+source_file="res://hikari_toon/water/waves_detail.png"
+dest_files=["res://.godot/imported/waves_detail.png-fc3358b8e458c36ca47855348118ed61.ctex"]
 
 [params]
 
