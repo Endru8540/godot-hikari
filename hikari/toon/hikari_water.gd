@@ -67,8 +67,8 @@ func _update_quality() -> void:
 		level = Quality.LOW if OS.has_feature("mobile") else Quality.HIGH
 	match level:
 		Quality.LOW:
-			material.set_shader_parameter("ssr_steps", 14)
-			material.set_shader_parameter("ssr_refine_steps", 5)
+			material.set_shader_parameter("ssr_steps", 10)
+			material.set_shader_parameter("ssr_refine_steps", 4)
 			material.set_shader_parameter("fine_detail", false)
 		Quality.MEDIUM:
 			material.set_shader_parameter("ssr_steps", 18)

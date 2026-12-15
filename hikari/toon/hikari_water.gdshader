@@ -32,7 +32,7 @@ const float ANIM_FRAMES = 64.0;
 group_uniforms waves;
 uniform float wave_strength : hint_range(0.0, 1.0) = 0.32; // Slope of the steeper waves.
 uniform float wave_scale : hint_range(0.2, 5.0) = 1.0; // Wavelength multiplier.
-uniform float wave_speed : hint_range(0.0, 2.0) = 0.7; // 1 = physical speed for these wavelengths.
+uniform float wave_speed : hint_range(0.0, 2.0) = 0.58; // 1 = physical speed for these wavelengths.
 uniform vec2 flow = vec2(0.0); // Drift in m/s, for rivers only; lakes and ponds keep 0.
 
 group_uniforms color;
@@ -47,17 +47,17 @@ uniform float caustic_scale = 1.7; // Larger: bigger caustic cells.
 group_uniforms sun;
 uniform float glint_strength : hint_range(0.0, 4.0) = 0.6;
 uniform float glint_roughness : hint_range(0.01, 0.5) = 0.08;
-uniform float glitter_strength : hint_range(0.0, 200.0) = 60.0;
+uniform float glitter_strength : hint_range(0.0, 300.0) = 90.0;
 uniform float glitter_cell = 0.07; // Meters, near the camera; the grid grows to stay a few pixels per facet.
 uniform float glitter_spread : hint_range(0.0, 0.6) = 0.2; // How far facets tilt: the width of the glitter path.
-uniform float glitter_cone : hint_range(0.001, 0.05) = 0.012; // Smaller: fewer, sharper glitter points.
+uniform float glitter_cone : hint_range(0.001, 0.05) = 0.009; // Smaller: fewer, sharper glitter points.
 uniform float glitter_star : hint_range(0.0, 1.0) = 0.6;
 
 group_uniforms foam;
 uniform float foam_strength : hint_range(0.0, 1.0) = 0.85;
 uniform float foam_edge_width : hint_range(0.0, 0.2) = 0.035; // Water depth (m) of the contact line.
 uniform float foam_lines_distance : hint_range(0.0, 2.0) = 0.45; // Water depth (m) where lines start.
-uniform float foam_lines_speed : hint_range(0.0, 2.0) = 0.22;
+uniform float foam_lines_speed : hint_range(0.0, 2.0) = 0.18;
 uniform vec3 foam_color : source_color = vec3(0.93, 0.97, 0.98);
 
 group_uniforms reflection;
@@ -96,9 +96,10 @@ vec3 view_from_depth(vec2 uv, float depth, mat4 inv_projection) {
 	return v.xyz / v.w;
 }
 
-vec2 project(vec3 view, mat4 projection) {
-	vec4 c = projection * vec4(view, 1.0);
-	return c.xy / c.w * 0.5 + 0.5;
+// View-space depth only (two rows of the inverse projection instead of the whole matrix).
+float view_z(vec2 uv, float depth, mat4 inv_projection) {
+	vec4 ndc = vec4(uv * 2.0 - 1.0, depth, 1.0);
+	return dot(vec4(inv_projection[0][2], inv_projection[1][2], inv_projection[2][2], inv_projection[3][2]), ndc) / dot(vec4(inv_projection[0][3], inv_projection[1][3], inv_projection[2][3], inv_projection[3][3]), ndc);
 }
 
 vec3 hash3(vec2 p) {
@@ -218,7 +219,9 @@ void fragment() {
 	} else {
 		caustic = vec3(anim(cp, t).b);
 	}
-	caustic = caustic * 0.8 + vec3(anim(rotate(cp, 1.3) * 1.43 + 0.5, t * 1.2 + 3.1).b) * 0.45;
+	if (fine_detail) {
+		caustic = caustic * 0.8 + vec3(anim(rotate(cp, 1.3) * 1.43 + 0.5, t * 1.2 + 3.1).b) * 0.45;
+	}
 	float under_luma = dot(under, vec3(0.2126, 0.7152, 0.0722));
 	float caustic_amount = caustic_strength * smoothstep(0.02, 0.25, water_depth) * exp(-water_depth * 0.5) * smoothstep(0.05, 0.3, under_luma) * ground_flat * (1.0 - smoothstep(30.0, 70.0, dist));
 	under *= 1.0 + caustic * caustic_amount;
@@ -253,21 +256,24 @@ void fragment() {
 	float hit = 0.0;
 	vec3 reflected = vec3(0.0);
 	if (ssr_steps > 0) {
+		// The ray is a straight line in clip space too: clip(d) = c0 + d * cd, so no matrix per step.
+		vec4 c0 = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
+		vec4 cd = PROJECTION_MATRIX * vec4(ray, 0.0);
 		float front = 0.0;
 		bool was_front = true;
 		for (int i = 1; i <= ssr_steps; i++) {
 			float f = float(i) / float(ssr_steps);
 			float d = ssr_max_distance * f * f;
-			vec3 point = VERTEX + ray * d;
-			if ((PROJECTION_MATRIX * vec4(point, 1.0)).w <= 0.0) {
+			vec4 c = c0 + cd * d;
+			if (c.w <= 0.0) {
 				break;
 			}
-			vec2 uv = project(point, PROJECTION_MATRIX);
+			vec2 uv = c.xy / c.w * 0.5 + 0.5;
 			if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 				break;
 			}
-			float scene_z = view_from_depth(uv, texture(depth_tex, uv).r, INV_PROJECTION_MATRIX).z;
-			if (scene_z <= point.z) {
+			float point_z = VERTEX.z + ray.z * d;
+			if (view_z(uv, texture(depth_tex, uv).r, INV_PROJECTION_MATRIX) <= point_z) {
 				front = d;
 				was_front = true;
 				continue;
@@ -280,21 +286,21 @@ void fragment() {
 			float b = d;
 			for (int r = 0; r < ssr_refine_steps; r++) {
 				float mid = (a + b) * 0.5;
-				vec3 mp = VERTEX + ray * mid;
-				vec2 muv = project(mp, PROJECTION_MATRIX);
-				if (view_from_depth(muv, texture(depth_tex, muv).r, INV_PROJECTION_MATRIX).z > mp.z) {
+				vec4 mc = c0 + cd * mid;
+				vec2 muv = mc.xy / mc.w * 0.5 + 0.5;
+				if (view_z(muv, texture(depth_tex, muv).r, INV_PROJECTION_MATRIX) > VERTEX.z + ray.z * mid) {
 					b = mid;
 				} else {
 					a = mid;
 				}
 			}
-			vec3 hp = VERTEX + ray * b;
-			vec2 huv = project(hp, PROJECTION_MATRIX);
-			float hz = view_from_depth(huv, texture(depth_tex, huv).r, INV_PROJECTION_MATRIX).z;
-			if (hz - hp.z < max(0.25, (b - a) * 1.5 + b * 0.03)) {
+			vec4 hc = c0 + cd * b;
+			vec2 huv = hc.xy / hc.w * 0.5 + 0.5;
+			float hz = view_z(huv, texture(depth_tex, huv).r, INV_PROJECTION_MATRIX);
+			if (hz - (VERTEX.z + ray.z * b) < max(0.25, (b - a) * 1.5 + b * 0.03)) {
 				// Ripple the reflection like a planar reflection: the waves shift where it is read.
 				vec2 ruv = clamp(huv + normal_view.xz * vec2(1.0, -1.0) * reflection_distortion / (1.0 + dist * 0.015), vec2(0.0), vec2(1.0));
-				if (view_from_depth(ruv, texture(depth_tex, ruv).r, INV_PROJECTION_MATRIX).z < VERTEX.z) {
+				if (view_z(ruv, texture(depth_tex, ruv).r, INV_PROJECTION_MATRIX) < VERTEX.z) {
 					vec2 edge2 = min(huv, 1.0 - huv);
 					hit = smoothstep(0.0, 0.06, min(edge2.x, edge2.y)) * (1.0 - smoothstep(0.7, 1.0, b / ssr_max_distance));
 					reflected = textureLod(screen_tex, ruv, 0.0).rgb;

@@ -8,7 +8,7 @@ const OUTER := 9.2
 const DEPTH := 1.7
 const WATER_LEVEL := -0.22
 const DETAIL_HALF := 12.0
-const DETAIL_STEP := 0.25
+const DETAIL_STEP := 0.125
 const FAR_HALF := 80.0
 
 
