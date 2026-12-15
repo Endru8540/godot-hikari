@@ -51,6 +51,23 @@ HikariFX::HikariFX() {
 		ao_modes.push_back("\n#define MODE_BLUR\n");
 		ao_modes.push_back("\n#define MODE_APPLY\n");
 		ao_shader.initialize(ao_modes);
+
+		Vector<String> sun_modes;
+		sun_modes.push_back("\n#define MODE_MASK\n");
+		sun_modes.push_back("\n#define MODE_BLUR\n");
+		sun_modes.push_back("\n#define MODE_APPLY\n");
+		sun_rays_shader.initialize(sun_modes);
+		sun_rays_shader_version = sun_rays_shader.version_create();
+		RD::PipelineColorBlendState add = RD::PipelineColorBlendState::create_blend();
+		add.attachments.write[0].src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		add.attachments.write[0].dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		add.attachments.write[0].color_blend_op = RD::BLEND_OP_ADD;
+		add.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		add.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		add.attachments.write[0].alpha_blend_op = RD::BLEND_OP_ADD;
+		for (int i = 0; i < SUN_RAYS_MODE_MAX; i++) {
+			sun_rays_pipelines[i].setup(sun_rays_shader.version_get_shader(sun_rays_shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), i == SUN_RAYS_MODE_APPLY ? add : RD::PipelineColorBlendState::create_disabled(), 0);
+		}
 		ao_shader_version = ao_shader.version_create();
 
 		// Apply: color = color * ao (alpha kept).
@@ -80,6 +97,10 @@ HikariFX::~HikariFX() {
 		ao_pipelines[i].clear();
 	}
 	ao_shader.version_free(ao_shader_version);
+	for (int i = 0; i < SUN_RAYS_MODE_MAX; i++) {
+		sun_rays_pipelines[i].clear();
+	}
+	sun_rays_shader.version_free(sun_rays_shader_version);
 	taa_pipeline.clear();
 	taa_shader.version_free(taa_shader_version);
 	debug_pipeline.clear();
@@ -293,6 +314,89 @@ void HikariFX::ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p
 		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, ao_pipelines[pass.mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(fb), false, RD::get_singleton()->draw_list_get_current_pass()));
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_surface, u_ao), 0);
 		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(AOPushConstant));
+		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+		RD::get_singleton()->draw_list_end();
+	}
+	RD::get_singleton()->draw_command_end_label();
+}
+
+bool HikariFX::sun_rays_enabled() {
+	return GLOBAL_GET_CACHED(bool, "rendering/hikari/effects/sun_rays/enabled");
+}
+
+void HikariFX::sun_rays(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_color, const Projection &p_projection, const Vector3 &p_sun_direction, const Color &p_sun_color, float p_sun_elevation) {
+	ERR_FAIL_COND(p_render_buffers.is_null() || p_depth.is_null() || p_color.is_null());
+
+	// Where the sun is on screen; rays fade out as it goes behind the camera.
+	const Vector3 dir = p_sun_direction.normalized();
+	const float fade = CLAMP((-dir.z - 0.05f) / 0.3f, 0.0f, 1.0f) * CLAMP((p_sun_elevation + 0.01f) / 0.06f, 0.0f, 1.0f);
+	if (fade <= 0.0f) {
+		return;
+	}
+	const Plane clip = p_projection.xform4(Plane(dir.x, dir.y, dir.z, 0.0f));
+	if (clip.d <= 0.0f) {
+		return;
+	}
+	const Vector2 sun_uv = Vector2(clip.normal.x / clip.d, clip.normal.y / clip.d) * 0.5f + Vector2(0.5f, 0.5f);
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	const Size2i full_size = p_render_buffers->get_internal_size();
+	const Size2i ray_size = Size2i(MAX(1, full_size.x / 4), MAX(1, full_size.y / 4));
+	const StringName names[2] = { SNAME("sun_rays_a"), SNAME("sun_rays_b") };
+	for (const StringName &name : names) {
+		if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, name)) {
+			p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, ray_size);
+		}
+	}
+	RID a = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, names[0]);
+	RID b = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, names[1]);
+
+	SunRaysPushConstant push_constant = {};
+	push_constant.sun_uv[0] = sun_uv.x;
+	push_constant.sun_uv[1] = sun_uv.y;
+	push_constant.aspect = float(full_size.x) / float(full_size.y);
+	push_constant.intensity = GLOBAL_GET_CACHED(float, "rendering/hikari/effects/sun_rays/intensity");
+	// The scene color is stored divided by the luminance multiplier (mobile UNORM buffers); the sun term must match.
+	const float inv_luminance = 1.0f / p_render_buffers->get_luminance_multiplier();
+	push_constant.sun_color[0] = p_sun_color.r * inv_luminance;
+	push_constant.sun_color[1] = p_sun_color.g * inv_luminance;
+	push_constant.sun_color[2] = p_sun_color.b * inv_luminance;
+	push_constant.fade = fade;
+	push_constant.decay = 0.97f;
+	push_constant.samples = 16;
+	push_constant.radius = 0.35f;
+
+	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const float length = CLAMP(GLOBAL_GET_CACHED(float, "rendering/hikari/effects/sun_rays/length"), 0.0f, 1.0f);
+
+	struct Pass {
+		SunRaysMode mode;
+		RID depth;
+		RID source;
+		RID target;
+		float step_scale;
+	};
+	// Two blur passes: long steps spread the light, short steps fill the gaps between them (16 x 16 samples).
+	const Pass passes[4] = {
+		{ SUN_RAYS_MODE_MASK, p_depth, p_color, a, 0.0f },
+		{ SUN_RAYS_MODE_BLUR, p_depth, a, b, length },
+		{ SUN_RAYS_MODE_BLUR, p_depth, b, a, length / 16.0f },
+		{ SUN_RAYS_MODE_APPLY, p_depth, a, p_color, 0.0f },
+	};
+
+	RD::get_singleton()->draw_command_begin_label("Hikari Sun Rays");
+	for (const Pass &pass : passes) {
+		push_constant.step_scale = pass.step_scale;
+		RID shader = sun_rays_shader.version_get_shader(sun_rays_shader_version, pass.mode);
+		RID fb = FramebufferCacheRD::get_singleton()->get_cache(pass.target);
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest, pass.depth }));
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ linear, pass.source }));
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, pass.mode == SUN_RAYS_MODE_APPLY ? RD::DRAW_DEFAULT_ALL : RD::DRAW_IGNORE_COLOR_ALL);
+		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, sun_rays_pipelines[pass.mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(fb), false, RD::get_singleton()->draw_list_get_current_pass()));
+		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_source), 0);
+		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(SunRaysPushConstant));
 		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
 		RD::get_singleton()->draw_list_end();
 	}

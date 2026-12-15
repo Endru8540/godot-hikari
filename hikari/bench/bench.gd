@@ -46,6 +46,8 @@ const FX_STAGES := [
 	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
 	{"id": "fx_taa", "title": "FX-1. (эффекты) TAA вместо MSAA 4x", "diagnostic": true},
 	{"id": "fx_water", "title": "FX-3. (эффекты) вода: кольцо озера вокруг персонажей", "diagnostic": true},
+	{"id": "fx_atmosphere", "title": "FX-4. (эффекты) атмосфера: небо по физике, дымка с солнцем, низкое солнце", "diagnostic": true},
+	{"id": "fx_sun_rays", "title": "FX-4. (эффекты) лучи солнца", "diagnostic": true},
 ]
 # Shelved effects, only with --fx-shelved: AO did not suit the anime look on the phone (flicker, hard edges) and cost
 # 2.3 ms there. The engine keeps it behind Environment.ssao_enabled, off unless a scene enables it.
@@ -94,6 +96,7 @@ var skeleton_bones: Array[Dictionary] = []
 var lights: Array[Light3D] = []
 var objects_root: Node3D
 var hud: Label
+var live_label: Label
 var viewport_rid: RID
 var object_count := OBJECT_COUNT # --objects=N on the command line, for CPU tests.
 var stage_started := false
@@ -351,6 +354,23 @@ func _apply_stage(p_id: String) -> void:
 			# The island of characters gets a ring of water 4.6-9.2 m from the center, which the camera orbits over.
 			ground.visible = false
 			BenchLake.build(self, (ground.material_override as StandardMaterial3D).albedo_color)
+		"fx_atmosphere":
+			# Physical sky of the kit, height haze lit by the sun, aerial perspective; the sun lowered to late
+			# afternoon so it is on screen during part of the orbit.
+			var sky_material := ShaderMaterial.new()
+			sky_material.shader = load("res://hikari_toon/hikari_sky.gdshader")
+			env.sky.sky_material = sky_material
+			env.fog_enabled = true
+			env.fog_light_color = Color(0.72, 0.8, 0.92)
+			env.fog_density = 0.004
+			env.fog_sun_scatter = 0.25
+			env.fog_aerial_perspective = 0.7
+			env.fog_sky_affect = 0.15
+			env.fog_height = 0.0
+			env.fog_height_density = 0.08
+			sun.rotation_degrees = Vector3(-14, -35, 0)
+		"fx_sun_rays":
+			ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", true)
 		"fx_ao":
 			# Defaults of Environment (radius 1 m, intensity 2); quality from rendering/hikari/effects/ao/quality.
 			env.ssao_enabled = true
@@ -381,6 +401,12 @@ func _process(p_delta: float) -> void:
 	_animate(total_time)
 	var script_ms := (Time.get_ticks_usec() - script_begin) / 1000.0
 	if finished:
+		live_label.visible = not results_panel.visible
+		if live_label.visible:
+			live_label.text = "FPS %.0f · GPU %.2f мс · полигонов %s · вызовов %d" % [
+				Engine.get_frames_per_second(), RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid),
+				_format_count(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
 		return
 
 	stage_time += p_delta
@@ -399,12 +425,13 @@ func _process(p_delta: float) -> void:
 		samples["buffer_mem"].push_back(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED))
 
 	var phase := "прогрев" if stage_time <= warmup_sec else "замер"
-	hud.text = "%s\n%s %.0f / %.0f с\nFPS %.0f · кадр %.2f мс · CPU %.2f мс · GPU %.2f мс\nВызовов отрисовки %d · VRAM %.0f МиБ" % [
+	hud.text = "%s\n%s %.0f / %.0f с\nFPS %.0f · кадр %.2f мс · CPU %.2f мс · GPU %.2f мс\nВызовов отрисовки %d · полигонов %s · VRAM %.0f МиБ" % [
 		stages[stage_index]["title"], phase, stage_time, warmup_sec + measure_sec,
 		Engine.get_frames_per_second(), p_delta * 1000.0,
 		RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid),
 		RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid),
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		_format_count(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 	]
 
@@ -564,10 +591,10 @@ func _finish() -> void:
 	lines.append("ИТОГ: %d баллов по времени CPU/GPU · %d по FPS на экране   (%s, %s)" % [score, fps_score, info["rendering_method"], info["engine"]])
 	lines.append("%s · %s · %s · сборка %s" % [info["gpu"], info["device"], info["resolution"], info["engine_hash"]])
 	lines.append("")
-	lines.append("Стадия | FPS ср. | 1% low | кадр мс | CPU мс | скрипты мс | GPU мс | вызовов | VRAM МиБ")
+	lines.append("Стадия | FPS ср. | 1% low | кадр мс | CPU мс | скрипты мс | GPU мс | вызовов | полигонов | VRAM МиБ")
 	for r in results:
-		lines.append("%s\n    %.1f | %.1f | %.2f | %.2f | %.2f | %.2f | %.0f | %.0f" % [
-			r["title"], r["fps_avg"], r["fps_1pct_low"], r["frame_ms_avg"], r["render_cpu_ms_avg"], r["process_ms_avg"], r["render_gpu_ms_avg"], r["draw_calls_avg"], r["video_mem_mib_max"]])
+		lines.append("%s\n    %.1f | %.1f | %.2f | %.2f | %.2f | %.2f | %.0f | %s | %.0f" % [
+			r["title"], r["fps_avg"], r["fps_1pct_low"], r["frame_ms_avg"], r["render_cpu_ms_avg"], r["process_ms_avg"], r["render_gpu_ms_avg"], r["draw_calls_avg"], _format_count(r["primitives_avg"]), r["video_mem_mib_max"]])
 	lines.append("")
 	if not results.is_empty() and not results[0]["gpu_passes"].is_empty():
 		lines.append("")
@@ -612,6 +639,16 @@ func _build_hud() -> void:
 	hud.add_theme_font_size_override("font_size", 18)
 	panel.add_child(hud)
 	results_panel = panel
+
+	# Live numbers while looking around the scene after the run (FPS, GPU time, triangles, draw calls).
+	live_label = Label.new()
+	live_label.add_theme_font_size_override("font_size", 18)
+	live_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	live_label.add_theme_constant_override("shadow_offset_x", 1)
+	live_label.add_theme_constant_override("shadow_offset_y", 1)
+	live_label.position = Vector2(16, 12)
+	live_label.visible = false
+	layer.add_child(live_label)
 
 	# Shown when the run is over.
 	buttons = HBoxContainer.new()
@@ -768,3 +805,12 @@ func _unhandled_input(p_event: InputEvent) -> void:
 		_zoom(1.0 / maxf(p_event.factor, 0.01))
 	elif p_event is InputEventPanGesture:
 		_rotate(p_event.delta * 8.0)
+
+
+# Triangles drawn in a frame (all passes, shadows included), as "850 тыс" or "3.4 млн".
+func _format_count(p_value: float) -> String:
+	if p_value >= 1000000.0:
+		return "%.1f млн" % (p_value / 1000000.0)
+	if p_value >= 1000.0:
+		return "%.0f тыс" % (p_value / 1000.0)
+	return "%.0f" % p_value

@@ -3137,6 +3137,15 @@
 		<member name="rendering/hikari/effects/ao/quality.mobile" type="int" setter="" getter="" default="0">
 			Hikari only. Mobile override for [member rendering/hikari/effects/ao/quality].
 		</member>
+		<member name="rendering/hikari/effects/sun_rays/enabled" type="bool" setter="" getter="" default="false">
+			Hikari only. Light shafts from the sun: the sky around the brightest [DirectionalLight3D] is smeared toward it on the screen, so trees, buildings and characters in front of the sun cut it into rays. Computed at quarter resolution and added before tonemapping. Fades out when the sun is behind the camera.
+		</member>
+		<member name="rendering/hikari/effects/sun_rays/intensity" type="float" setter="" getter="" default="0.9">
+			Hikari only. Strength of [member rendering/hikari/effects/sun_rays/enabled].
+		</member>
+		<member name="rendering/hikari/effects/sun_rays/length" type="float" setter="" getter="" default="0.8">
+			Hikari only. How far the sun rays reach across the screen, as a fraction of the distance to the sun.
+		</member>
 		<member name="rendering/hikari/effects/debug_hiz_level" type="int" setter="" getter="" default="0">
 			Hikari only. The level of the Hi-Z pyramid that [member rendering/hikari/effects/debug_view] shows in its Hi-Z mode. Level [code]0[/code] has half the internal 3D resolution, each next level half of the previous one.
 		</member>

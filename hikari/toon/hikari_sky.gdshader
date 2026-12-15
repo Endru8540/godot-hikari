@@ -1,0 +1,134 @@
+// Hikari sky: a physically based atmosphere (Rayleigh and Mie scattering, ozone absorption, after Hillaire 2020 and
+// Bruneton) lit by the first directional light, with a light anime grade (a little more saturation and a cleaner
+// blue). The scattering is integrated at quarter resolution (and for the reflection cubemap only when the sun
+// moves); the full resolution pass only adds the sun disk. Sunsets and dawns come out of the physics.
+shader_type sky;
+render_mode use_quarter_res_pass;
+
+uniform float sun_intensity : hint_range(0.0, 100.0) = 20.0; // Sky brightness per unit of sun energy.
+uniform float rayleigh_scale : hint_range(0.0, 4.0) = 1.0; // More: bluer, denser sky.
+uniform float mie_scale : hint_range(0.0, 10.0) = 1.0; // More: hazier, whiter near the horizon and the sun.
+uniform float mie_g : hint_range(0.0, 0.99) = 0.8; // Size of the halo around the sun.
+uniform float ozone_scale : hint_range(0.0, 4.0) = 1.8; // Deeper blue at the zenith and purple dusk.
+uniform float saturation : hint_range(0.0, 2.0) = 1.15; // Anime grade.
+uniform float sun_disk_size : hint_range(0.0, 0.1) = 0.012; // Radians (the real sun is 0.0047).
+uniform float sun_disk_strength : hint_range(0.0, 200.0) = 40.0;
+uniform vec3 ground_color : source_color = vec3(0.32, 0.34, 0.33);
+uniform float viewer_height = 100.0; // Meters above the ground.
+
+const float PLANET_RADIUS = 6360e3;
+const float ATMOSPHERE_RADIUS = 6460e3;
+const vec3 RAYLEIGH_BETA = vec3(5.802e-6, 13.558e-6, 33.1e-6);
+const float RAYLEIGH_HEIGHT = 8000.0;
+const float MIE_BETA = 3.996e-6;
+const float MIE_EXTINCTION = 4.44e-6;
+const float MIE_HEIGHT = 1200.0;
+const vec3 OZONE_BETA = vec3(0.650e-6, 1.881e-6, 0.085e-6);
+const int VIEW_STEPS = 20;
+const int LIGHT_STEPS = 4;
+
+// Distances along the ray to the sphere of radius r (centered at the origin); x > y when missed.
+vec2 ray_sphere(vec3 origin, vec3 dir, float r) {
+	float b = dot(origin, dir);
+	float c = dot(origin, origin) - r * r;
+	float d = b * b - c;
+	if (d < 0.0) {
+		return vec2(1e20, -1e20);
+	}
+	d = sqrt(d);
+	return vec2(-b - d, -b + d);
+}
+
+// Extinction densities at a height: Rayleigh, Mie, ozone (a tent around 25 km).
+vec3 densities(float height) {
+	return vec3(exp(-height / RAYLEIGH_HEIGHT), exp(-height / MIE_HEIGHT), max(0.0, 1.0 - abs(height - 25000.0) / 15000.0));
+}
+
+vec3 extinction(vec3 optical) {
+	return optical.x * RAYLEIGH_BETA * rayleigh_scale + optical.y * MIE_EXTINCTION * mie_scale + optical.z * OZONE_BETA * ozone_scale;
+}
+
+vec3 atmosphere(vec3 dir, vec3 sun_dir, vec3 sun_radiance) {
+	vec3 origin = vec3(0.0, PLANET_RADIUS + viewer_height, 0.0);
+	vec2 top = ray_sphere(origin, dir, ATMOSPHERE_RADIUS);
+	vec2 ground = ray_sphere(origin, dir, PLANET_RADIUS);
+	float end = top.y;
+	bool hits_ground = false;
+	if (hits_ground) {
+		end = ground.x;
+	}
+	vec3 optical = vec3(0.0);
+	vec3 rayleigh = vec3(0.0);
+	vec3 mie = vec3(0.0);
+	float previous_t = 0.0;
+	for (int i = 0; i < VIEW_STEPS; i++) {
+		// Steps grow with distance: the dense air near the viewer is sampled finely (horizontal rays cross ~1000 km).
+		float t1 = end * pow((float(i) + 1.0) / float(VIEW_STEPS), 2.0);
+		float step_len = t1 - previous_t;
+		vec3 p = origin + dir * (previous_t + step_len * 0.5);
+		previous_t = t1;
+		float height = length(p) - PLANET_RADIUS;
+		vec3 dens = densities(height) * step_len;
+		optical += dens;
+		// Light reaching this point from the sun (nothing if the planet is in the way).
+		vec2 light_ground = ray_sphere(p, sun_dir, PLANET_RADIUS);
+		if (light_ground.x > 0.0) {
+			continue;
+		}
+		float light_len = ray_sphere(p, sun_dir, ATMOSPHERE_RADIUS).y / float(LIGHT_STEPS);
+		vec3 light_optical = vec3(0.0);
+		for (int j = 0; j < LIGHT_STEPS; j++) {
+			vec3 q = p + sun_dir * (light_len * (float(j) + 0.5));
+			light_optical += densities(length(q) - PLANET_RADIUS) * light_len;
+		}
+		vec3 attenuation = exp(-extinction(optical + light_optical));
+		rayleigh += dens.x * attenuation;
+		mie += dens.y * attenuation;
+	}
+	float mu = dot(dir, sun_dir);
+	float rayleigh_phase = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+	float g = mie_g;
+	float mie_phase = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+	vec3 color = sun_radiance * (rayleigh * RAYLEIGH_BETA * rayleigh_scale * rayleigh_phase + mie * MIE_BETA * mie_scale * mie_phase);
+	if (hits_ground) {
+		// Ground lit by the sun through the atmosphere, seen through the air in between.
+		vec3 ground_point = origin + dir * end;
+		float sun_up = max(dot(normalize(ground_point), sun_dir), 0.0);
+		color += ground_color * sun_radiance * sun_up / PI * exp(-extinction(optical)) * 0.6;
+	}
+	return color;
+}
+
+vec3 grade(vec3 c) {
+	float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	return max(mix(vec3(luma), c, saturation), vec3(0.0));
+}
+
+void sky() {
+	vec3 sun_dir = LIGHT0_ENABLED ? normalize(LIGHT0_DIRECTION) : vec3(0.0, 1.0, 0.0);
+	vec3 sun_radiance = LIGHT0_ENABLED ? LIGHT0_COLOR * LIGHT0_ENERGY * sun_intensity : vec3(0.0);
+	if (AT_CUBEMAP_PASS || AT_QUARTER_RES_PASS) {
+		// Below the horizon the world's terrain is drawn; where it is not, continue the horizon (darkening into the
+		// ground color) rather than showing the far ground through kilometers of air.
+		vec3 dir = EYEDIR;
+		float below = smoothstep(0.0, -0.25, dir.y);
+		dir.y = max(dir.y, 0.003);
+		dir = normalize(dir);
+		vec3 sky_color = atmosphere(dir, sun_dir, sun_radiance);
+		vec3 ground_lit = ground_color * sun_radiance * max(sun_dir.y, 0.0) * 0.004 + sky_color * 0.25;
+		COLOR = grade(mix(sky_color, ground_lit, below));
+	} else {
+		COLOR = QUARTER_RES_COLOR.rgb;
+		if (LIGHT0_ENABLED) {
+			// Sun disk with a soft edge, dimmed by the air in front of it (reddens at sunset with the sky).
+			float angle = acos(clamp(dot(EYEDIR, sun_dir), -1.0, 1.0));
+			float disk = 1.0 - smoothstep(sun_disk_size * 0.7, sun_disk_size, angle);
+			vec3 origin = vec3(0.0, PLANET_RADIUS + viewer_height, 0.0);
+			if (ray_sphere(origin, EYEDIR, PLANET_RADIUS).x > 0.0) {
+				disk = 0.0;
+			}
+			vec3 air = exp(-extinction(densities(viewer_height) * vec3(RAYLEIGH_HEIGHT, MIE_HEIGHT, 0.0) / max(EYEDIR.y + 0.05, 0.05)));
+			COLOR += disk * LIGHT0_COLOR * LIGHT0_ENERGY * sun_disk_strength * air;
+		}
+	}
+}

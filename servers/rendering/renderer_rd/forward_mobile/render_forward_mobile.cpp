@@ -904,6 +904,9 @@ uint32_t RenderForwardMobile::_hikari_fx_get_needs(const RenderDataRD *p_render_
 	if (p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment)) {
 		needs |= HikariFX::NEED_DEPTH | HikariFX::NEED_SURFACE;
 	}
+	if (HikariFX::sun_rays_enabled()) {
+		needs |= HikariFX::NEED_DEPTH;
+	}
 	return needs;
 }
 
@@ -1744,6 +1747,16 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				RD::get_singleton()->draw_list_end();
 
 				RD::get_singleton()->draw_command_end_label(); // Render Transparent Pass
+			}
+
+			if (hikari_fx_needs && hikari_fx_depth.is_valid() && HikariFX::sun_rays_enabled()) {
+				Vector3 sun_direction;
+				Color sun_color;
+				if (RendererRD::LightStorage::get_singleton()->hikari_get_sun(p_render_data->directional_light_count, sun_direction, sun_color)) {
+					RENDER_TIMESTAMP("Hikari Sun Rays");
+					const float sun_elevation = p_render_data->scene_data->cam_transform.basis.xform(sun_direction).normalized().y;
+					hikari_fx->sun_rays(rb, hikari_fx_depth, rb->get_internal_texture(), p_render_data->scene_data->get_cam_projection(), sun_direction, sun_color, sun_elevation);
+				}
 			}
 
 			if (hikari_fx_needs && rb->get_use_taa() && hikari_fx_depth.is_valid() && rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {

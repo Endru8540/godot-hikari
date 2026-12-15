@@ -858,6 +858,20 @@ public:
 	void positional_light_get_bounds(RSE::LightType p_type, uint32_t p_index, Vector3 &r_position, Vector3 &r_direction, float &r_range, float &r_cos_spot_angle) const;
 	RID get_directional_light_buffer() { return directional_light_buffer; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
+	// Hikari: the brightest directional light of the last update (direction toward it in view space, linear color
+	// times energy). False if there is none.
+	bool hikari_get_sun(uint32_t p_directional_light_count, Vector3 &r_direction, Color &r_color) const {
+		float best = 0.0;
+		for (uint32_t i = 0; i < p_directional_light_count; i++) {
+			const DirectionalLightData &l = directional_lights[i];
+			if (l.energy > best) {
+				best = l.energy;
+				r_direction = Vector3(l.direction[0], l.direction[1], l.direction[2]);
+				r_color = Color(l.color[0] * l.energy, l.color[1] * l.energy, l.color[2] * l.energy);
+			}
+		}
+		return best > 0.0;
+	}
 	uint32_t get_directional_light_blend_splits(uint32_t p_directional_light_count) const {
 		uint32_t blend_splits = 0;
 		for (uint32_t i = 0; i < p_directional_light_count; i++) {

@@ -34,6 +34,7 @@
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_fx_debug.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_sun_rays.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_hiz.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_taa.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
@@ -114,6 +115,12 @@ public:
 	};
 	void ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_color_target, const Projection &p_projection, const AOSettings &p_settings);
 
+	// Sun rays (rendering/hikari/effects/sun_rays/*): light shafts from the sky around the sun, added to p_color
+	// (the resolved scene color, after transparent objects). Needs NEED_DEPTH.
+	static bool sun_rays_enabled();
+	// p_sun_elevation: world-space height of the direction toward the sun (rays fade out as it sets).
+	void sun_rays(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_color, const Projection &p_projection, const Vector3 &p_sun_direction, const Color &p_sun_color, float p_sun_elevation);
+
 	// TAA (Viewport.use_taa): resolves the internal color texture against its history, in place. p_reprojection maps
 	// the current clip position (without jitter) to the previous one; p_jitter is the current jitter in clip units.
 	void taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter);
@@ -187,6 +194,29 @@ private:
 	HikariAoShaderRD ao_shader;
 	RID ao_shader_version;
 	PipelineCacheRD ao_pipelines[AO_MODE_MAX];
+
+	struct SunRaysPushConstant {
+		float sun_uv[2];
+		float aspect;
+		float intensity;
+		float sun_color[3];
+		float fade;
+		float step_scale;
+		float decay;
+		uint32_t samples;
+		float radius;
+	};
+
+	enum SunRaysMode {
+		SUN_RAYS_MODE_MASK,
+		SUN_RAYS_MODE_BLUR,
+		SUN_RAYS_MODE_APPLY,
+		SUN_RAYS_MODE_MAX,
+	};
+
+	HikariSunRaysShaderRD sun_rays_shader;
+	RID sun_rays_shader_version;
+	PipelineCacheRD sun_rays_pipelines[SUN_RAYS_MODE_MAX];
 
 	HikariTaaShaderRD taa_shader;
 	RID taa_shader_version;
