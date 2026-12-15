@@ -914,7 +914,7 @@ void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, ui
 		RendererRD::MeshStorage::get_singleton()->hikari_request_motion_vectors(RSG::rasterizer->get_frame_number());
 
 		if (!rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
-			rb->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY, RenderSceneBuffersRD::get_velocity_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
+			rb->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY, RenderSceneBuffersRD::get_velocity_format(), HikariFX::get_velocity_usage_bits());
 		}
 		RID velocity_fb = FramebufferCacheRD::get_singleton()->get_cache(rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY));
 
@@ -3642,12 +3642,19 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 	attachment.samples = p_samples;
 	attachment.format = p_color_format;
 	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
+	if (multisampling) {
+		// Must match the render buffers exactly, or the precompiled pipelines miss and compile at draw time.
+		attachment.usage_flags |= RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, p_can_be_storage);
+	}
 	attachments.push_back(attachment);
 
 	// Depth attachment.
 	attachment.samples = p_samples;
 	attachment.format = RenderSceneBuffersRD::get_depth_format(false, multisampling, p_can_be_storage);
 	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, p_can_be_storage);
+	if (multisampling) {
+		attachment.usage_flags |= RenderSceneBuffersRD::get_msaa_transient_usage_bit(true, p_can_be_storage);
+	}
 	attachments.push_back(attachment);
 
 	if (p_vrs) {
@@ -3702,6 +3709,56 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, p_view_count, vrs_attachment);
 }
 
+// Hikari FX: format of the transparent pass after the split, with MSAA (FB_CONFIG_RENDER_PASS with the depth resolve the
+// effects need). Without MSAA it is the plain render pass format, which the regular precompilation covers.
+static RD::FramebufferFormatID _get_hikari_transparent_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, RD::TextureSamples p_samples) {
+	const bool depth_resolve = RD::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE);
+	RD::AttachmentFormat attachment;
+	thread_local Vector<RD::AttachmentFormat> attachments;
+	attachments.clear();
+
+	attachment.samples = p_samples;
+	attachment.format = p_color_format;
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false);
+	attachments.push_back(attachment);
+	attachment.format = RenderSceneBuffersRD::get_depth_format(false, true, false);
+	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(true, false);
+	attachments.push_back(attachment);
+	attachment.samples = RD::TEXTURE_SAMPLES_1;
+	attachment.format = p_color_format;
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(true, false, false);
+	attachments.push_back(attachment);
+	if (depth_resolve) {
+		attachment.format = RenderSceneBuffersRD::get_depth_format(true, false, false);
+		attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(true, false, false);
+		attachments.push_back(attachment);
+	}
+
+	thread_local Vector<RD::FramebufferPass> passes;
+	passes.clear();
+	RD::FramebufferPass pass;
+	pass.color_attachments.push_back(0);
+	pass.depth_attachment = 1;
+	pass.resolve_attachments.push_back(2);
+	if (depth_resolve) {
+		pass.depth_resolve_attachment = 3;
+	}
+	passes.push_back(pass);
+	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, 1);
+}
+
+// Hikari FX: format of the motion vector framebuffer (the velocity texture alone, see _hikari_fx_post_opaque()).
+static RD::FramebufferFormatID _get_hikari_velocity_framebuffer_format_for_pipeline() {
+	RD::AttachmentFormat attachment;
+	attachment.samples = RD::TEXTURE_SAMPLES_1;
+	attachment.format = RenderSceneBuffersRD::get_velocity_format();
+	attachment.usage_flags = HikariFX::get_velocity_usage_bits();
+	thread_local Vector<RD::AttachmentFormat> attachments;
+	attachments.clear();
+	attachments.push_back(attachment);
+	return RD::get_singleton()->framebuffer_format_create(attachments);
+}
+
 // Hikari FX: format of FB_CONFIG_RENDER_PASS_HIKARI_SURFACE (see RenderBufferDataForwardMobile::get_color_fbs()).
 static RD::FramebufferFormatID _get_hikari_surface_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, RD::TextureSamples p_samples) {
 	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
@@ -3713,11 +3770,11 @@ static RD::FramebufferFormatID _get_hikari_surface_framebuffer_format_for_pipeli
 
 	attachment.samples = p_samples;
 	attachment.format = p_color_format;
-	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false);
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false) | (multisampling ? RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false) : 0);
 	attachments.push_back(attachment); // 0: color.
 
 	attachment.format = RenderSceneBuffersRD::get_depth_format(false, multisampling, false);
-	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, false);
+	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, false) | (multisampling ? RenderSceneBuffersRD::get_msaa_transient_usage_bit(true, false) : 0);
 	attachments.push_back(attachment); // 1: depth.
 
 	int32_t color_resolve = -1;
@@ -3738,7 +3795,7 @@ static RD::FramebufferFormatID _get_hikari_surface_framebuffer_format_for_pipeli
 
 	attachment.samples = p_samples;
 	attachment.format = HikariFX::get_surface_format();
-	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false);
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false) | (multisampling ? RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false) : 0);
 	const int32_t surface = attachments.size();
 	attachments.push_back(attachment);
 	int32_t surface_resolve = -1;
@@ -3814,7 +3871,7 @@ static RD::FramebufferFormatID _get_shadow_atlas_framebuffer_format_for_pipeline
 	return RD::get_singleton()->framebuffer_format_create(Vector<RD::AttachmentFormat>(attachments));
 }
 
-void RenderForwardMobile::_mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
+void RenderForwardMobile::_mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs, bool p_motion_vectors) {
 	if (disable_ubershaders) {
 		return;
 	}
@@ -3822,7 +3879,7 @@ void RenderForwardMobile::_mesh_compile_pipeline_for_surface(SceneShaderForwardM
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t input_mask = p_shader->get_vertex_input_mask(r_pipeline_key.version, true);
 	bool emulate_point_size = p_shader->uses_point_size && scene_shader.emulate_point_size;
-	r_pipeline_key.vertex_format_id = mesh_storage->mesh_surface_get_vertex_format(p_mesh_surface, input_mask, p_instanced_surface, false, emulate_point_size);
+	r_pipeline_key.vertex_format_id = mesh_storage->mesh_surface_get_vertex_format(p_mesh_surface, input_mask, p_instanced_surface, p_motion_vectors, emulate_point_size);
 	r_pipeline_key.ubershader = true;
 	p_shader->pipeline_hash_map.compile_pipeline(r_pipeline_key, r_pipeline_key.hash(), p_source, r_pipeline_key.ubershader);
 
@@ -3884,7 +3941,7 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 	if (p_global.use_hikari_fx && scene_shader.is_hikari_fx_shader_group_enabled()) {
 		// Opaque pass with the surface buffer (subpass 0).
 		// As the separate post pass framebuffers above: the color format follows hdr_start only.
-		for (uint32_t use_hdr = hdr_start; use_hdr < hdr_start + 1; use_hdr++) {
+		for (uint32_t use_hdr = hdr_start; use_hdr < (p_surface.uses_opaque ? hdr_start + 1 : hdr_start); use_hdr++) {
 			const RD::DataFormat buffers_color_format = use_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : _render_buffers_get_preferred_color_format();
 			pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE;
 			pipeline_key.framebuffer_format_id = _get_hikari_surface_framebuffer_format_for_pipeline(buffers_color_format, RD::TextureSamples(p_global.texture_samples));
@@ -3895,6 +3952,24 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE;
 				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 			}
+		}
+
+		if (p_surface.uses_transparent && p_global.texture_samples > RD::TEXTURE_SAMPLES_1) {
+			// Transparent objects after the split (with MSAA the framebuffer also resolves depth).
+			const RD::DataFormat buffers_color_format = hdr_start ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : _render_buffers_get_preferred_color_format();
+			pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS;
+			pipeline_key.framebuffer_format_id = _get_hikari_transparent_framebuffer_format_for_pipeline(buffers_color_format, RD::TextureSamples(p_global.texture_samples));
+			pipeline_key.render_pass = 0;
+			_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		}
+
+		if (p_surface.instanced && p_surface.uses_opaque) {
+			// Motion vectors of skinned and blend shape meshes, the usual moving objects (characters). Objects that
+			// only move compile theirs on first use: precompiling every opaque surface would double the work.
+			pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_MOTION_VECTORS;
+			pipeline_key.framebuffer_format_id = _get_hikari_velocity_framebuffer_format_for_pipeline();
+			pipeline_key.render_pass = 0;
+			_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs, true);
 		}
 	}
 

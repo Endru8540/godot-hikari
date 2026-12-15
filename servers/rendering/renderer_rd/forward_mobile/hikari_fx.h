@@ -86,6 +86,7 @@ public:
 	static uint32_t get_needs();
 
 	static RD::DataFormat get_surface_format() { return RD::DATA_FORMAT_R8G8B8A8_UNORM; }
+	static uint32_t get_velocity_usage_bits() { return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT; }
 	// Creates the surface buffer (and its MSAA twin when MSAA is used) if missing.
 	void ensure_surface(Ref<RenderSceneBuffersRD> p_render_buffers);
 	RID get_surface(Ref<RenderSceneBuffersRD> p_render_buffers) const;

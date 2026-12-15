@@ -782,7 +782,7 @@ public:
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
 	// Hikari FX: whether an instance moves this frame (moved, skinned, blend shapes, particles, moving multimesh).
 	bool _hikari_fx_is_dynamic(const GeometryInstanceForwardMobile *p_instance) const;
-	void _mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+	void _mesh_compile_pipeline_for_surface(SceneShaderForwardMobile::ShaderData *p_shader, void *p_mesh_surface, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardMobile::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr, bool p_motion_vectors = false);
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, HashSet<SurfacePipelineData> *r_compiled = nullptr);
 	void _update_dirty_geometry_instances();

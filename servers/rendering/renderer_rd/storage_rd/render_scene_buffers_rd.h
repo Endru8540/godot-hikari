@@ -366,6 +366,12 @@ public:
 		}
 	}
 
+	// Hikari: TRANSIENT_BIT for the MSAA color (p_depth false) or depth buffer when rendering/hikari/memory/transient_msaa
+
+	// applies to them, else 0. Framebuffer formats built ahead of time (pipeline precompilation) must use it too.
+
+	static uint32_t get_msaa_transient_usage_bit(bool p_depth, bool p_can_be_storage);
+
 	static uint32_t get_color_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 	static RD::DataFormat get_depth_format(bool p_resolve, bool p_msaa, bool p_storage);
 	static RSE::ViewportMSAA get_nearest_supported_msaa(RSE::ViewportMSAA p_msaa, RD::DataFormat p_format, uint32_t p_usage_bits);

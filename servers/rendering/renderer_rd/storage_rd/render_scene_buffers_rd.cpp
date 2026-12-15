@@ -177,6 +177,10 @@ static bool _use_transient_msaa(bool p_depth, bool p_can_be_storage) {
 	return true;
 }
 
+uint32_t RenderSceneBuffersRD::get_msaa_transient_usage_bit(bool p_depth, bool p_can_be_storage) {
+	return _use_transient_msaa(p_depth, p_can_be_storage) ? uint32_t(RD::TEXTURE_USAGE_TRANSIENT_BIT) : 0;
+}
+
 void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_config) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -222,14 +226,8 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 		// Hikari: on the tile-based (mobile and hikari) paths the multisampled buffers are only ever used as
 		// render pass attachments and resolved inside the pass, so they can live in tile memory
 		// (lazily allocated, never backed by VRAM on TBDR GPUs). See _use_transient_msaa() for the conditions.
-		uint32_t color_msaa_usage = get_color_usage_bits(false, true, can_be_storage);
-		uint32_t depth_msaa_usage = get_depth_usage_bits(false, true, can_be_storage);
-		if (_use_transient_msaa(false, can_be_storage)) {
-			color_msaa_usage |= RD::TEXTURE_USAGE_TRANSIENT_BIT;
-		}
-		if (_use_transient_msaa(true, can_be_storage)) {
-			depth_msaa_usage |= RD::TEXTURE_USAGE_TRANSIENT_BIT;
-		}
+		const uint32_t color_msaa_usage = get_color_usage_bits(false, true, can_be_storage) | get_msaa_transient_usage_bit(false, can_be_storage);
+		const uint32_t depth_msaa_usage = get_depth_usage_bits(false, true, can_be_storage) | get_msaa_transient_usage_bit(true, can_be_storage);
 
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), color_msaa_usage, texture_samples, Size2i(), 0, 1, true, true);
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), depth_msaa_usage, texture_samples, Size2i(), 0, 1, true, true);

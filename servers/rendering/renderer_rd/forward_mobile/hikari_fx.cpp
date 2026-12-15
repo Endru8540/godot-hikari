@@ -92,11 +92,8 @@ void HikariFX::ensure_surface(Ref<RenderSceneBuffersRD> p_render_buffers) {
 	}
 
 	if (p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA)) {
-		uint32_t usage = RenderSceneBuffersRD::get_color_usage_bits(false, true, false);
-		if (GLOBAL_GET_CACHED(bool, "rendering/hikari/memory/transient_msaa")) {
-			// Like the color buffer: only a render pass attachment, resolved inside the pass.
-			usage |= RD::TEXTURE_USAGE_TRANSIENT_BIT;
-		}
+		// Like the color buffer: only a render pass attachment, resolved inside the pass (when transient MSAA applies).
+		const uint32_t usage = RenderSceneBuffersRD::get_color_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false);
 		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA, get_surface_format(), usage, p_render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
 	}
 }

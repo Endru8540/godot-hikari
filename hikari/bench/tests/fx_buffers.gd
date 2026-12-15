@@ -69,6 +69,9 @@ func _ready() -> void:
 	glass.material_override = glass_mat
 	add_child(glass)
 
+	if OS.get_environment("FX_EXTRA") == "1":
+		_add_extra_cases()
+
 	var character: Node3D = (load("res://models/avatar_d.glb") as PackedScene).instantiate()
 	if OS.get_environment("NO_RIG") != "1":
 		character.add_child(HikariToonRig.new())
@@ -107,3 +110,42 @@ func _process(_delta: float) -> void:
 			return
 		_set_mode(MODES[mode_index])
 	frame += 1
+
+
+# FX_EXTRA=1: a transparent sphere whose shader reads the screen and depth textures (the copies made between the
+# opaque and the transparent pass), and a second 3D viewport of the same world shown in a corner.
+func _add_extra_cases() -> void:
+	var glass := MeshInstance3D.new()
+	glass.mesh = SphereMesh.new()
+	glass.position = Vector3(0.2, 0.9, 1.6)
+	glass.scale = Vector3.ONE * 0.6
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode unshaded, cull_back;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+void fragment() {
+	float d = texture(depth_tex, SCREEN_UV).r;
+	vec3 behind = textureLod(screen_tex, SCREEN_UV + NORMAL.xy * 0.03, 0.0).rgb;
+	ALBEDO = behind * vec3(0.7, 1.0, 0.8) + vec3(d * 40.0, 0.0, 0.0);
+	ALPHA = 0.8;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	glass.material_override = mat
+	add_child(glass)
+
+	var svc := SubViewportContainer.new()
+	svc.position = Vector2(8, 8)
+	svc.size = Vector2(240, 135)
+	svc.stretch = true
+	var sv := SubViewport.new()
+	sv.size = Vector2i(240, 135)
+	sv.world_3d = get_viewport().world_3d
+	var cam2 := Camera3D.new()
+	cam2.position = Vector3(5, 3, 5)
+	sv.add_child(cam2)
+	svc.add_child(sv)
+	add_child(svc)
+	cam2.look_at(Vector3(0, 1, 0))
