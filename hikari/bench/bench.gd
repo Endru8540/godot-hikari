@@ -44,6 +44,7 @@ const DIAG_STAGES := [
 # the score. On other renderers the Hikari settings do nothing.
 const FX_STAGES := [
 	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
+	{"id": "fx_taa", "title": "FX-1. (эффекты) TAA вместо MSAA 4x", "diagnostic": true},
 ]
 # Hikari debug views of the effect buffers, cycled by a button in the free camera (rendering/hikari/effects/debug_view).
 const FX_DEBUG_VIEWS := ["Обычный вид", "Глубина", "Нормали", "Шероховатость", "Hi-Z", "Скорость"]
@@ -332,6 +333,10 @@ func _apply_stage(p_id: String) -> void:
 			animate_bones = false
 		"fx_buffers":
 			ProjectSettings.set_setting("rendering/hikari/effects/force_buffers", true)
+		"fx_taa":
+			# As a mobile game would: TAA replaces MSAA (TAA is Forward+ and Hikari only).
+			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+			get_viewport().use_taa = true
 		"lights":
 			for light in lights:
 				light.visible = true
