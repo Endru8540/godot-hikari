@@ -10,7 +10,7 @@ extends Node3D
 # Run: godot --path hikari/bench res://tests/fx_buffers.tscn  (TAG env picks the file name)
 
 var MODES := ["off", "force", "depth", "normals", "roughness", "hiz", "velocity", "motion", "msaa_off", "msaa_force", "msaa_normals", "msaa_velocity", "msaa_motion"]
-const FRAMES_PER_MODE := 6
+var FRAMES_PER_MODE := 6
 
 var frame := 0
 var mode_index := -1

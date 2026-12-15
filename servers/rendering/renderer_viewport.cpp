@@ -1476,8 +1476,8 @@ void RendererViewport::viewport_set_screen_space_aa(RID p_viewport, RSE::Viewpor
 void RendererViewport::viewport_set_use_taa(RID p_viewport, bool p_use_taa) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
-	if (OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
-		WARN_PRINT_ONCE_ED("TAA is only available when using the Forward+ renderer.");
+	if (OS::get_singleton()->get_current_rendering_method() != "forward_plus" && OS::get_singleton()->get_current_rendering_method() != "hikari") {
+		WARN_PRINT_ONCE_ED("TAA is only available when using the Forward+ and Hikari renderers.");
 		return;
 	}
 

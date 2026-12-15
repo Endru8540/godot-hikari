@@ -33,6 +33,8 @@
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/effects/copy_effects.h"
+#include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 HikariFX::HikariFX() {
@@ -43,12 +45,18 @@ HikariFX::HikariFX() {
 	hiz_shader_version = hiz_shader.version_create();
 	hiz_pipeline = RD::get_singleton()->compute_pipeline_create(hiz_shader.version_get_shader(hiz_shader_version, 0));
 
+	taa_shader.initialize(modes);
+	taa_shader_version = taa_shader.version_create();
+	taa_pipeline.setup(taa_shader.version_get_shader(taa_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
+
 	debug_shader.initialize(modes);
 	debug_shader_version = debug_shader.version_create();
 	debug_pipeline.setup(debug_shader.version_get_shader(debug_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
 }
 
 HikariFX::~HikariFX() {
+	taa_pipeline.clear();
+	taa_shader.version_free(taa_shader_version);
 	debug_pipeline.clear();
 	debug_shader.version_free(debug_shader_version);
 	// The compute pipeline is freed with its shader.
@@ -188,6 +196,69 @@ uint32_t HikariFX::get_hiz_levels(Ref<RenderSceneBuffersRD> p_render_buffers) co
 		return 0;
 	}
 	return _hiz_level_count(p_render_buffers->get_internal_size());
+}
+
+void HikariFX::taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter) {
+	ERR_FAIL_COND(p_render_buffers.is_null() || p_depth.is_null() || p_velocity.is_null());
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+
+	static const StringName taa_data_name = SNAME("hikari_taa");
+	Ref<TAAData> data;
+	if (p_render_buffers->has_custom_data(taa_data_name)) {
+		data = p_render_buffers->get_custom_data(taa_data_name);
+	} else {
+		data.instantiate();
+		p_render_buffers->set_custom_data(taa_data_name, data);
+	}
+
+	// Two history textures, used in turn: the resolve reads the last result and writes the other one, which is then
+	// copied into the internal color texture for post processing (the history must stay untouched by DOF and such).
+	const StringName names[2] = { SNAME("taa_history_0"), SNAME("taa_history_1") };
+	for (uint32_t i = 0; i < 2; i++) {
+		if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, names[i])) {
+			p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, names[i], p_render_buffers->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
+			data->valid = false;
+		}
+	}
+	RID history = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, names[data->current]);
+	RID result = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, names[1 - data->current]);
+	RID internal = p_render_buffers->get_internal_texture();
+
+	const Size2i size = p_render_buffers->get_internal_size();
+	TAAPushConstant push_constant = {};
+	RendererRD::MaterialStorage::store_camera(p_reprojection, push_constant.reprojection);
+	push_constant.screen_size[0] = size.x;
+	push_constant.screen_size[1] = size.y;
+	push_constant.jitter[0] = p_jitter.x;
+	push_constant.jitter[1] = p_jitter.y;
+	push_constant.blend_min = 0.1;
+	push_constant.history_valid = data->valid ? 1.0 : 0.0;
+
+	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_current(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest, internal }));
+	RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ linear, history }));
+	RD::Uniform u_velocity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest, p_velocity }));
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest, p_depth }));
+
+	RID shader = taa_shader.version_get_shader(taa_shader_version, 0);
+	RID result_fb = FramebufferCacheRD::get_singleton()->get_cache(result);
+
+	RD::get_singleton()->draw_command_begin_label("Hikari TAA");
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(result_fb, RD::DRAW_IGNORE_COLOR_ALL);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, taa_pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(result_fb), false, RD::get_singleton()->draw_list_get_current_pass()));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_current, u_history, u_velocity, u_depth), 0);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(TAAPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
+
+	RendererRD::CopyEffects::get_singleton()->copy_to_fb_rect(result, FramebufferCacheRD::get_singleton()->get_cache(internal), Rect2i(Point2i(), size));
+	RD::get_singleton()->draw_command_end_label();
+
+	data->current = 1 - data->current;
+	data->valid = true;
 }
 
 void HikariFX::debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far) {

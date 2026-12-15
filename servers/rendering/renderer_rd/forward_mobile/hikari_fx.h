@@ -34,6 +34,8 @@
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_fx_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_hiz.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_taa.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_SCOPE_HIKARI_FX SNAME("hikari_fx")
@@ -97,6 +99,10 @@ public:
 	RID get_hiz(Ref<RenderSceneBuffersRD> p_render_buffers) const;
 	uint32_t get_hiz_levels(Ref<RenderSceneBuffersRD> p_render_buffers) const;
 
+	// TAA (Viewport.use_taa): resolves the internal color texture against its history, in place. p_reprojection maps
+	// the current clip position (without jitter) to the previous one; p_jitter is the current jitter in clip units.
+	void taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter);
+
 	// Draws the debug view (if any) over the render target.
 	void debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far);
 
@@ -119,6 +125,30 @@ private:
 	HikariHizShaderRD hiz_shader;
 	RID hiz_shader_version;
 	RID hiz_pipeline;
+
+	// Per render buffers: which of the two history textures holds the last result, and whether it is usable.
+	class TAAData : public RenderBufferCustomDataRD {
+		GDSOFTCLASS(TAAData, RenderBufferCustomDataRD);
+
+	public:
+		uint32_t current = 0;
+		bool valid = false;
+		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override { valid = false; }
+		virtual void free_data() override {}
+	};
+
+	struct TAAPushConstant {
+		float reprojection[16];
+		float screen_size[2];
+		float jitter[2];
+		float blend_min;
+		float history_valid;
+		float pad[2];
+	};
+
+	HikariTaaShaderRD taa_shader;
+	RID taa_shader_version;
+	PipelineCacheRD taa_pipeline;
 
 	HikariFxDebugShaderRD debug_shader;
 	RID debug_shader_version;

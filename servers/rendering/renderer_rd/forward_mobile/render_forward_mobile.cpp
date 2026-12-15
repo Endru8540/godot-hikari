@@ -881,7 +881,12 @@ uint32_t RenderForwardMobile::_hikari_fx_get_needs(const RenderDataRD *p_render_
 		// The canvas background is copied in the opaque subpass with a single-attachment pipeline.
 		return 0;
 	}
-	return HikariFX::get_needs();
+	uint32_t needs = HikariFX::get_needs();
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (rb->get_use_taa()) {
+		needs |= HikariFX::NEED_DEPTH | HikariFX::NEED_VELOCITY;
+	}
+	return needs;
 }
 
 RID RenderForwardMobile::_hikari_fx_get_depth(const RenderDataRD *p_render_data, bool p_use_msaa, bool p_supports_depth_resolve) {
@@ -1695,6 +1700,17 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				RD::get_singleton()->draw_list_end();
 
 				RD::get_singleton()->draw_command_end_label(); // Render Transparent Pass
+			}
+
+			if (hikari_fx_needs && rb->get_use_taa() && hikari_fx_depth.is_valid() && rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
+				RENDER_TIMESTAMP("Hikari TAA");
+				// Current clip (without jitter) to the previous clip, both with the same depth correction as rendering.
+				const RenderSceneDataRD *sd = p_render_data->scene_data;
+				Projection correction;
+				correction.set_depth_correction(true);
+				const Projection current_view_projection = correction * sd->cam_projection * Projection(sd->cam_transform.affine_inverse());
+				const Projection previous_view_projection = correction * sd->prev_cam_projection * Projection(sd->prev_cam_transform.affine_inverse());
+				hikari_fx->taa_resolve(rb, hikari_fx_depth, rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY), previous_view_projection * current_view_projection.inverse(), sd->taa_jitter);
 			}
 		}
 	}
