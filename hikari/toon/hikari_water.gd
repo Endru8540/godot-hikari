@@ -20,7 +20,7 @@ const CAUSTICS := preload("res://hikari_toon/water/caustics.png")
 		size = value
 		_update_mesh()
 
-## LOW: phones (short reflection rays, no sparkle layer). MEDIUM: phones and laptops. HIGH: desktop.
+## LOW: phones (short reflection rays, no finest wave layer). MEDIUM: phones and laptops. HIGH: desktop.
 ## AUTO picks LOW on mobile and HIGH elsewhere.
 @export var quality := Quality.AUTO:
 	set(value):

@@ -54,8 +54,8 @@ group_uniforms reflection;
 uniform int ssr_steps : hint_range(0, 48) = 20;
 uniform int ssr_refine_steps : hint_range(0, 8) = 5;
 uniform float ssr_max_distance = 40.0;
-uniform float reflection_normal_strength : hint_range(0.0, 1.0) = 0.45; // Reflections read calmer than the glints.
-uniform bool fine_detail = true; // Third wave layer and sparkle layer (off on low-end).
+uniform float reflection_normal_strength : hint_range(0.0, 1.0) = 0.3; // Reflections read calmer than the glints.
+uniform bool fine_detail = true; // Third, finest wave layer (off on low-end; sparkles stay).
 uniform int debug_view = 0; // 1: reflection hits, 2: reflected color, 3: water depth, 4: caustics.
 
 varying float v_glint_roughness;
@@ -120,7 +120,7 @@ void fragment() {
 	// Sparkles: a finer, faster layer on top, only on its steepest facets (sparse points), near the camera.
 	v_sparkle_mask = 0.0;
 	v_sparkle_normal = normal_view;
-	if (fine_detail) {
+	if (sparkle_strength > 0.0) {
 		vec2 s4 = slopes(waves_b, rotate(p, 2.6) / 0.61 + t * vec2(-0.083, 0.061));
 		vec2 sparkle_slope = slope + s4 * 0.5 * wave_strength;
 		v_sparkle_normal = normalize((VIEW_MATRIX * vec4(normalize(vec3(-sparkle_slope.x, 1.0, -sparkle_slope.y)), 0.0)).xyz);
