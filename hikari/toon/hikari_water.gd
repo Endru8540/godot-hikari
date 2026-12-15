@@ -1,0 +1,81 @@
+@tool
+class_name HikariWater
+extends MeshInstance3D
+## A water surface with the Hikari water shader (hikari_water.gdshader), with quality set for the platform.
+##
+## The node is a flat plane of [member size] meters at its own height; place it so the ground under it is lower
+## (the shader reads the depth below the surface for color, caustics and foam). Tune the look on [member material]
+## (uniforms of the shader); this node only picks the cost of the reflections and fine detail per quality level.
+
+enum Quality { AUTO = -1, LOW, MEDIUM, HIGH }
+
+const SHADER := preload("res://hikari_toon/hikari_water.gdshader")
+const WAVES_A := preload("res://hikari_toon/water/waves_a.png")
+const WAVES_B := preload("res://hikari_toon/water/waves_b.png")
+const CAUSTICS := preload("res://hikari_toon/water/caustics.png")
+
+## Size of the plane, in meters.
+@export var size := Vector2(20, 20):
+	set(value):
+		size = value
+		_update_mesh()
+
+## LOW: phones (short reflection rays, no sparkle layer). MEDIUM: phones and laptops. HIGH: desktop.
+## AUTO picks LOW on mobile and HIGH elsewhere.
+@export var quality := Quality.AUTO:
+	set(value):
+		quality = value
+		_update_quality()
+
+## The water material, created on first use; change its shader uniforms to tune the look.
+@export var material: ShaderMaterial:
+	set(value):
+		material = value
+		material_override = value
+		_update_quality()
+
+
+func _ready() -> void:
+	if material == null:
+		var new_material := ShaderMaterial.new()
+		new_material.shader = SHADER
+		new_material.set_shader_parameter("waves_a", WAVES_A)
+		new_material.set_shader_parameter("waves_b", WAVES_B)
+		new_material.set_shader_parameter("caustics_tex", CAUSTICS)
+		material = new_material
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_update_mesh()
+
+
+func _update_mesh() -> void:
+	if not is_inside_tree():
+		return
+	var plane := mesh as PlaneMesh
+	if plane == null:
+		plane = PlaneMesh.new()
+		mesh = plane
+	plane.size = size
+	# A few subdivisions keep the per-vertex view vector accurate on large planes.
+	plane.subdivide_width = clampi(int(size.x / 8.0), 0, 32)
+	plane.subdivide_depth = clampi(int(size.y / 8.0), 0, 32)
+
+
+func _update_quality() -> void:
+	if material == null:
+		return
+	var level := quality
+	if level == Quality.AUTO:
+		level = Quality.LOW if OS.has_feature("mobile") else Quality.HIGH
+	match level:
+		Quality.LOW:
+			material.set_shader_parameter("ssr_steps", 10)
+			material.set_shader_parameter("ssr_refine_steps", 3)
+			material.set_shader_parameter("fine_detail", false)
+		Quality.MEDIUM:
+			material.set_shader_parameter("ssr_steps", 14)
+			material.set_shader_parameter("ssr_refine_steps", 4)
+			material.set_shader_parameter("fine_detail", true)
+		_:
+			material.set_shader_parameter("ssr_steps", 22)
+			material.set_shader_parameter("ssr_refine_steps", 5)
+			material.set_shader_parameter("fine_detail", true)

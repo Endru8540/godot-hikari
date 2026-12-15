@@ -45,6 +45,7 @@ const DIAG_STAGES := [
 const FX_STAGES := [
 	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
 	{"id": "fx_taa", "title": "FX-1. (эффекты) TAA вместо MSAA 4x", "diagnostic": true},
+	{"id": "fx_water", "title": "FX-3. (эффекты) вода: кольцо озера вокруг персонажей", "diagnostic": true},
 ]
 # Shelved effects, only with --fx-shelved: AO did not suit the anime look on the phone (flicker, hard edges) and cost
 # 2.3 ms there. The engine keeps it behind Environment.ssao_enabled, off unless a scene enables it.
@@ -86,6 +87,7 @@ var fx_view_button: Button
 var camera: Camera3D
 var sun: DirectionalLight3D
 var env: Environment
+var ground: MeshInstance3D
 var characters: Array[Node3D] = []
 var face_meshes: Array[MeshInstance3D] = []
 var skeleton_bones: Array[Dictionary] = []
@@ -183,7 +185,7 @@ func _build_world() -> void:
 	sun.directional_shadow_max_distance = 60.0
 	add_child(sun)
 
-	var ground := MeshInstance3D.new()
+	ground = MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(160, 160)
 	plane.subdivide_width = 32
@@ -345,6 +347,10 @@ func _apply_stage(p_id: String) -> void:
 			# As a mobile game would: TAA replaces MSAA (TAA is Forward+ and Hikari only).
 			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 			get_viewport().use_taa = true
+		"fx_water":
+			# The island of characters gets a ring of water 4.6-9.2 m from the center, which the camera orbits over.
+			ground.visible = false
+			BenchLake.build(self, (ground.material_override as StandardMaterial3D).albedo_color)
 		"fx_ao":
 			# Defaults of Environment (radius 1 m, intensity 2); quality from rendering/hikari/effects/ao/quality.
 			env.ssao_enabled = true
