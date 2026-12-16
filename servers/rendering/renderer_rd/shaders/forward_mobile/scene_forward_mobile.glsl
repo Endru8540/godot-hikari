@@ -1766,16 +1766,8 @@ void main() {
 			gi_uvw += gi_n * 0.5 / hikari_gi.grid.xyz;
 			vec4 sky = textureLod(sampler3D(hikari_gi_sky, SAMPLER_LINEAR_CLAMP), gi_uvw, 0.0);
 			float sky_visibility = max(sky.x + dot(sky.yzw, gi_n), 0.0);
-			// Bounce slabs: clamp z inside the slab so filtering never reads the neighboring time of day.
-			float slab_z = clamp(gi_uvw.z, 0.5 / hikari_gi.grid.z, 1.0 - 0.5 / hikari_gi.grid.z) * hikari_gi.keys.w;
-			vec3 uvw0 = vec3(gi_uvw.xy, slab_z + hikari_gi.keys.x * hikari_gi.keys.w);
-			vec3 uvw1 = vec3(gi_uvw.xy, slab_z + hikari_gi.keys.y * hikari_gi.keys.w);
-			vec4 a0 = textureLod(sampler3D(hikari_gi_bounce_a, SAMPLER_LINEAR_CLAMP), uvw0, 0.0);
-			vec2 b0 = textureLod(sampler3D(hikari_gi_bounce_b, SAMPLER_LINEAR_CLAMP), uvw0, 0.0).xy;
-			vec4 a1 = textureLod(sampler3D(hikari_gi_bounce_a, SAMPLER_LINEAR_CLAMP), uvw1, 0.0);
-			vec2 b1 = textureLod(sampler3D(hikari_gi_bounce_b, SAMPLER_LINEAR_CLAMP), uvw1, 0.0).xy;
-			vec4 ba = mix(a0, a1, hikari_gi.keys.z);
-			vec2 bb = mix(b0, b1, hikari_gi.keys.z);
+			vec4 ba = textureLod(sampler3D(hikari_gi_bounce_a, SAMPLER_LINEAR_CLAMP), gi_uvw, 0.0);
+			vec2 bb = textureLod(sampler3D(hikari_gi_bounce_b, SAMPLER_LINEAR_CLAMP), gi_uvw, 0.0).xy;
 			vec3 bounce = ba.rgb * max(1.0 + dot(vec3(ba.a, bb), gi_n), 0.0) * hikari_gi.bounce_color.rgb;
 			float sky_factor = mix(1.0, sky_visibility, hikari_gi.bounce_color.w);
 			hvec3 gi = ambient_light * half(sky_factor) + hvec3(bounce);

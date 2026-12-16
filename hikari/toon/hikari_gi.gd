@@ -7,7 +7,7 @@ extends Node3D
 ## buildings, under trees) and the sunlight bounced to it off nearby surfaces (green light from grass under a
 ## character, a red wall tinting the floor beside it). Sun bounce is baked for several times of day and blended with
 ## HikariAtmosphere, so it follows the sun. Every material in the box gets it in place of the flat sky ambient, at
-## the cost of five small texture reads per pixel; baking runs once (bake()) and the result is saved in `data`.
+## the cost of three small texture reads per pixel; baking runs once (bake()) and the result is saved in `data`.
 ##
 ## Only static geometry bakes: meshes with gi_mode Disabled, or under a Skeleton3D (characters), are skipped; they
 ## still receive the light. With Jolt physics, turn on physics/jolt_physics_3d/queries/enable_ray_cast_face_index for
@@ -17,8 +17,7 @@ const _PARAMS := {
 	"hikari_gi_volume": RenderingServer.GLOBAL_VAR_TYPE_VEC4,
 	"hikari_gi_volume_size": RenderingServer.GLOBAL_VAR_TYPE_VEC4,
 	"hikari_gi_bounce_color": RenderingServer.GLOBAL_VAR_TYPE_VEC4,
-	"hikari_gi_keys": RenderingServer.GLOBAL_VAR_TYPE_VEC4,
-	"hikari_gi_grid": RenderingServer.GLOBAL_VAR_TYPE_VEC4,
+		"hikari_gi_grid": RenderingServer.GLOBAL_VAR_TYPE_VEC4,
 	"hikari_gi_sky": RenderingServer.GLOBAL_VAR_TYPE_SAMPLER3D,
 	"hikari_gi_bounce_a": RenderingServer.GLOBAL_VAR_TYPE_SAMPLER3D,
 	"hikari_gi_bounce_b": RenderingServer.GLOBAL_VAR_TYPE_SAMPLER3D,
@@ -58,6 +57,10 @@ var _textures_dirty := true
 var _sky_texture: ImageTexture3D
 var _bounce_a_texture: ImageTexture3D
 var _bounce_b_texture: ImageTexture3D
+var _bounce_key := Vector3(-1, -1, -1)
+var _blend_task := -1
+var _blend_a_images: Array[Image] = []
+var _blend_b_images: Array[Image] = []
 
 
 func _ready() -> void:
@@ -65,6 +68,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _blend_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_blend_task)
+		_blend_task = -1
 	if _params_added:
 		RenderingServer.global_shader_parameter_set("hikari_gi_volume", Vector4())
 
@@ -90,7 +96,20 @@ func _update_params() -> void:
 		RenderingServer.global_shader_parameter_set("hikari_gi_volume", Vector4())
 		return
 	if _textures_dirty:
-		_build_textures()
+		_textures_dirty = false
+		_sky_texture = _make_texture(data.sky, data.grid.x, data.grid.y, data.grid.z)
+		RenderingServer.global_shader_parameter_set("hikari_gi_sky", _sky_texture)
+		if _blend_task >= 0:
+			WorkerThreadPool.wait_for_task_completion(_blend_task)
+			_blend_task = -1
+		_blend_a_images = []
+		_blend_b_images = []
+		_bounce_a_texture = null
+		_bounce_b_texture = null
+		_bounce_key = Vector3(-1, -1, -1)
+	_update_bounce()
+	if not _bounce_a_texture:
+		return
 	var origin := data.origin
 	RenderingServer.global_shader_parameter_set("hikari_gi_volume", Vector4(origin.x, origin.y, origin.z, 1.0))
 	RenderingServer.global_shader_parameter_set("hikari_gi_volume_size", Vector4(data.size.x, data.size.y, data.size.z, 1.0 / maxf(edge_fade, 0.001)))
@@ -102,9 +121,16 @@ func _update_params() -> void:
 		color = light.light_color.srgb_to_linear() * light.light_energy * bounce_strength
 	RenderingServer.global_shader_parameter_set("hikari_gi_bounce_color", Vector4(color.r, color.g, color.b, sky_occlusion))
 
-	# The two baked times the current time falls between (around the clock), and how far between them.
+
+# The sun bounce for the current time: the bakes of the two times around it, blended on a worker thread in 1/32
+# steps (a few in-game minutes apart), so the GPU reads one set of textures and the main thread does no math.
+func _update_bounce() -> void:
+	if _blend_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_blend_task):
+			return
+		_wait_blend()
 	var count := data.times.size()
-	var keys := Vector4(0.0, 0.0, 0.0, count)
+	var key := Vector3.ZERO
 	if count > 1 and atmosphere:
 		var t := atmosphere.time_of_day
 		var next := 0
@@ -114,24 +140,69 @@ func _update_params() -> void:
 		next = next % count
 		var span := fposmod(data.times[next] - data.times[previous], 24.0)
 		var weight := fposmod(t - data.times[previous], 24.0) / span if span > 0.0 else 0.0
-		keys = Vector4(previous, next, clampf(weight, 0.0, 1.0), count)
-	RenderingServer.global_shader_parameter_set("hikari_gi_keys", keys)
+		key = Vector3(previous, next, roundf(clampf(weight, 0.0, 1.0) * 32.0) / 32.0)
+	if key == _bounce_key:
+		return
+	_bounce_key = key
+	if not _bounce_a_texture:
+		# The first blend right away, so the light is there from the first frame.
+		_blend(key)
+		_apply_blend()
+	else:
+		_blend_task = WorkerThreadPool.add_task(_blend.bind(key), false, "HikariGI blend")
 
 
-func _build_textures() -> void:
-	_textures_dirty = false
-	var grid := data.grid
-	var count := data.times.size()
-	_sky_texture = _make_texture(data.sky, grid.x, grid.y, grid.z)
-	_bounce_a_texture = _make_texture(data.bounce_a, grid.x, grid.y, grid.z * count)
-	_bounce_b_texture = _make_texture(data.bounce_b, grid.x, grid.y, grid.z * count)
-	RenderingServer.global_shader_parameter_set("hikari_gi_sky", _sky_texture)
-	RenderingServer.global_shader_parameter_set("hikari_gi_bounce_a", _bounce_a_texture)
-	RenderingServer.global_shader_parameter_set("hikari_gi_bounce_b", _bounce_b_texture)
+func _wait_blend() -> void:
+	if _blend_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_blend_task)
+		_blend_task = -1
+		_apply_blend()
+
+
+func _blend(p_key: Vector3) -> void:
+	var probes := data.grid.x * data.grid.y * data.grid.z * 4
+	var previous := int(p_key.x)
+	var next := int(p_key.y)
+	var w := p_key.z
+	var a := data.bounce_a.slice(previous * probes, (previous + 1) * probes)
+	var b := data.bounce_b.slice(previous * probes, (previous + 1) * probes)
+	if w > 0.0 and next != previous:
+		var a1 := data.bounce_a.slice(next * probes, (next + 1) * probes)
+		var b1 := data.bounce_b.slice(next * probes, (next + 1) * probes)
+		for i in probes:
+			a[i] += (a1[i] - a[i]) * w
+		for i in range(0, probes, 4):
+			b[i] += (b1[i] - b[i]) * w
+			b[i + 1] += (b1[i + 1] - b[i + 1]) * w
+	_blend_a_images = _make_images(a, data.grid.x, data.grid.y, data.grid.z)
+	_blend_b_images = _make_images(b, data.grid.x, data.grid.y, data.grid.z)
+
+
+func _apply_blend() -> void:
+	if _blend_a_images.is_empty():
+		return
+	if not _bounce_a_texture:
+		_bounce_a_texture = ImageTexture3D.new()
+		_bounce_a_texture.create(Image.FORMAT_RGBAH, data.grid.x, data.grid.y, data.grid.z, false, _blend_a_images)
+		_bounce_b_texture = ImageTexture3D.new()
+		_bounce_b_texture.create(Image.FORMAT_RGBAH, data.grid.x, data.grid.y, data.grid.z, false, _blend_b_images)
+		RenderingServer.global_shader_parameter_set("hikari_gi_bounce_a", _bounce_a_texture)
+		RenderingServer.global_shader_parameter_set("hikari_gi_bounce_b", _bounce_b_texture)
+	else:
+		_bounce_a_texture.update(_blend_a_images)
+		_bounce_b_texture.update(_blend_b_images)
+	_blend_a_images = []
+	_blend_b_images = []
 
 
 # Half floats (filterable on every GPU); one image per z slice.
 static func _make_texture(p_values: PackedFloat32Array, p_w: int, p_h: int, p_d: int) -> ImageTexture3D:
+	var texture := ImageTexture3D.new()
+	texture.create(Image.FORMAT_RGBAH, p_w, p_h, p_d, false, _make_images(p_values, p_w, p_h, p_d))
+	return texture
+
+
+static func _make_images(p_values: PackedFloat32Array, p_w: int, p_h: int, p_d: int) -> Array[Image]:
 	var bytes := p_values.to_byte_array()
 	var slice := p_w * p_h * 16
 	var images: Array[Image] = []
@@ -139,9 +210,7 @@ static func _make_texture(p_values: PackedFloat32Array, p_w: int, p_h: int, p_d:
 		var image := Image.create_from_data(p_w, p_h, false, Image.FORMAT_RGBAF, bytes.slice(z * slice, (z + 1) * slice))
 		image.convert(Image.FORMAT_RGBAH)
 		images.push_back(image)
-	var texture := ImageTexture3D.new()
-	texture.create(Image.FORMAT_RGBAH, p_w, p_h, p_d, false, images)
-	return texture
+	return images
 
 
 # --- Baking -------------------------------------------------------------------------------------------------

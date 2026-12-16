@@ -459,8 +459,7 @@ material_feedback;
    sky:      (a, b.xyz)     sky visibility V(n) = a + b . n; multiplies the sky ambient (includes sky light
                             reflected off nearby surfaces, so it can exceed 1).
    bounce_a: (rgb, d.x)     sunlight bounced off nearby surfaces, per unit of sun light: rgb * (1 + d . n).
-   bounce_b: (d.y, d.z)     The bounce textures hold one slab of the grid per baked sun position (time of day),
-                            stacked along z; the shader blends the two the time of day falls between. */
+   bounce_b: (d.y, d.z)     Blended on the CPU from the bakes for the two times of day around the current one. */
 
 layout(set = 1, binding = 28) uniform texture3D hikari_gi_sky;
 layout(set = 1, binding = 29) uniform texture3D hikari_gi_bounce_a;
@@ -469,7 +468,6 @@ layout(set = 1, binding = 31, std140) uniform HikariGIParams {
 	vec4 origin_enabled; // Volume corner (world), w: 1 when the volume is active.
 	vec4 inv_size_fade; // 1 / volume size, w: edge fade sharpness (volume units^-1).
 	vec4 bounce_color; // Sun light color * energy * bounce strength, w: sky visibility strength.
-	vec4 keys; // x, y: slabs to blend, z: blend weight, w: 1 / slab count.
 	vec4 grid; // xyz: probe count per axis.
 }
 hikari_gi;

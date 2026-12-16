@@ -1124,7 +1124,7 @@ void RenderForwardMobile::_hikari_gi_update() {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	static const StringName texture_names[3] = { "hikari_gi_sky", "hikari_gi_bounce_a", "hikari_gi_bounce_b" };
-	static const StringName vector_names[5] = { "hikari_gi_volume", "hikari_gi_volume_size", "hikari_gi_bounce_color", "hikari_gi_keys", "hikari_gi_grid" };
+	static const StringName vector_names[4] = { "hikari_gi_volume", "hikari_gi_volume_size", "hikari_gi_bounce_color", "hikari_gi_grid" };
 	float data[HIKARI_GI_PARAMS_FLOATS] = {};
 	bool enabled = hikari;
 	for (uint32_t i = 0; i < 3 && enabled; i++) {
@@ -1141,22 +1141,21 @@ void RenderForwardMobile::_hikari_gi_update() {
 		hikari_gi_textures[i] = texture.is_valid() ? texture_storage->texture_get_rd_texture(texture) : RID();
 		enabled = hikari_gi_textures[i].is_valid();
 	}
-	Vector4 v[5];
-	for (uint32_t i = 0; i < 5 && enabled; i++) {
+	Vector4 v[4];
+	for (uint32_t i = 0; i < 4 && enabled; i++) {
 		Variant value = material_storage->global_shader_parameter_get_value(vector_names[i]);
 		enabled = value.get_type() == Variant::VECTOR4;
 		if (enabled) {
 			v[i] = value;
 		}
 	}
-	enabled = enabled && v[0].w > 0.5f && v[1].x > 0.0f && v[1].y > 0.0f && v[1].z > 0.0f && v[4].z > 0.0f && v[3].w > 0.0f;
+	enabled = enabled && v[0].w > 0.5f && v[1].x > 0.0f && v[1].y > 0.0f && v[1].z > 0.0f && v[3].z > 0.0f;
 	if (enabled) {
 		const float values[HIKARI_GI_PARAMS_FLOATS] = {
 			v[0].x, v[0].y, v[0].z, 1.0f,
 			1.0f / v[1].x, 1.0f / v[1].y, 1.0f / v[1].z, v[1].w,
 			v[2].x, v[2].y, v[2].z, v[2].w,
-			v[3].x, v[3].y, v[3].z, 1.0f / v[3].w,
-			v[4].x, v[4].y, v[4].z, 0.0f
+			v[3].x, v[3].y, v[3].z, 0.0f
 		};
 		memcpy(data, values, sizeof(data));
 	} else {
