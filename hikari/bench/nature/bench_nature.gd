@@ -30,7 +30,7 @@ func _init() -> void:
 	var leaves := {
 		"broadleaf": {"leaf_texture": "leaf_cluster.png"},
 		"conifer": {"leaf_texture": "conifer_card.png", "leaf_dark": Color(0.12, 0.36, 0.3), "leaf_mid": Color(0.24, 0.55, 0.38), "leaf_light": Color(0.52, 0.76, 0.46), "tree_height": 9.0, "subsurface_strength": 0.8, "rim_strength": 0.45},
-		"blossom": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.62, 0.3, 0.52), "leaf_mid": Color(0.9, 0.52, 0.72), "leaf_light": Color(1.0, 0.8, 0.9), "shadow_tint": Color(0.55, 0.45, 0.8), "subsurface_color": Color(1.0, 0.75, 0.85), "subsurface_strength": 1.6},
+		"blossom": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.74, 0.46, 0.66), "leaf_mid": Color(0.97, 0.7, 0.84), "leaf_light": Color(1.0, 0.9, 0.95), "shadow_tint": Color(0.6, 0.55, 0.88), "subsurface_color": Color(1.0, 0.82, 0.9), "subsurface_strength": 1.2},
 		"autumn": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.7, 0.4, 0.08), "leaf_mid": Color(0.96, 0.72, 0.12), "leaf_light": Color(1.0, 0.92, 0.4), "shadow_tint": Color(0.6, 0.5, 0.7), "subsurface_color": Color(1.0, 0.85, 0.35), "subsurface_strength": 1.8},
 		"bush": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.16, 0.42, 0.2), "leaf_mid": Color(0.34, 0.64, 0.26), "leaf_light": Color(0.66, 0.86, 0.34), "sway_strength": 0.05, "tree_height": 1.6},
 	}

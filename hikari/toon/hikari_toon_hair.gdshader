@@ -37,12 +37,12 @@ float hikari_strand_specular(vec3 t, vec3 n, vec3 h, float shift, float exponent
 }
 
 void light() {
-	hikari_toon_light(NORMAL, LIGHT, VIEW, LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL, 0.0, DIFFUSE_LIGHT, SPECULAR_LIGHT);
+	hikari_toon_light(NORMAL, LIGHT, VIEW, LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL, 0.0, ALBEDO, DIFFUSE_LIGHT, SPECULAR_LIGHT);
 	if (LIGHT_IS_DIRECTIONAL && highlight_strength > 0.0) {
 		vec3 h = normalize(LIGHT + VIEW);
 		float lit = smoothstep(0.0, 0.2, dot(NORMAL, LIGHT)) * smoothstep(0.3, 0.7, ATTENUATION);
 		float spec = hikari_strand_specular(strand_dir, NORMAL, h, highlight_shift, highlight_exponent);
 		spec += 0.35 * hikari_strand_specular(strand_dir, NORMAL, h, secondary_shift, secondary_exponent);
-		SPECULAR_LIGHT += LIGHT_COLOR * highlight_color * spec * highlight_strength * lit / PI;
+		SPECULAR_LIGHT += hikari_character_light(LIGHT_COLOR) * highlight_color * spec * highlight_strength * lit / PI;
 	}
 }

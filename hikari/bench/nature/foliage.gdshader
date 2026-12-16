@@ -27,7 +27,7 @@ uniform vec3 leaf_mid : source_color = vec3(0.24, 0.56, 0.30);
 uniform vec3 leaf_light : source_color = vec3(0.58, 0.80, 0.36);
 uniform float gradient_bias : hint_range(-1.0, 1.0) = 0.0;
 uniform float hue_variation : hint_range(0.0, 1.0) = 0.2;
-uniform float texture_detail : hint_range(0.0, 1.0) = 0.45;    // сколько тона берём из рисунка листьев
+uniform float texture_detail : hint_range(0.0, 1.0) = 0.3;    // сколько тона берём из рисунка листьев
 
 group_uniforms wind;
 uniform vec2 wind_direction = vec2(1.0, 0.3);
@@ -40,15 +40,15 @@ group_uniforms lighting;
 uniform vec3 shadow_tint : source_color = vec3(0.40, 0.52, 0.80);
 uniform float shadow_level : hint_range(0.0, 1.0) = 0.55;
 uniform float self_shadow : hint_range(0.0, 1.0) = 0.1;     // вес карты теней на кроне
-uniform float wrap : hint_range(0.0, 1.0) = 0.5;
-uniform float terminator_softness : hint_range(0.01, 1.0) = 0.8;
+uniform float wrap : hint_range(0.0, 1.0) = 0.35;
+uniform float terminator_softness : hint_range(0.01, 1.0) = 0.5;
 uniform vec3 subsurface_color : source_color = vec3(1.0, 0.92, 0.45);
 uniform float subsurface_strength : hint_range(0.0, 4.0) = 1.4;
 uniform vec3 rim_color : source_color = vec3(0.85, 1.0, 0.75);
 uniform float rim_strength : hint_range(0.0, 1.0) = 0.35;
 
 group_uniforms ambient_occlusion;
-uniform float ao_strength : hint_range(0.0, 1.0) = 0.45;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.6;
 
 group_uniforms lod;
 uniform float lod_end : hint_range(0.0, 1000.0) = 90.0;
@@ -70,6 +70,7 @@ varying vec3 v_nw;       // нормаль прокси-формы, world
 varying float v_cloud;
 varying vec2 v_wxz;
 varying float v_core;     // 1 — сплошное ядро пучка
+varying vec3 v_local;     // position in the tree (stable pattern on the solid cores)
 
 float dither(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -84,6 +85,7 @@ void vertex() {
 	vec3 cam_u = (vec4(INV_VIEW_MATRIX[1].xyz, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4) * sc;
 	vec2 corner = UV2 * card_scale;
 	v_core = 1.0 - step(1e-4, dot(UV2, UV2));
+	v_local = VERTEX;
 	// ветер: качание дерева + трепет карточек
 	float h = clamp(VERTEX.y / tree_height, 0.0, 1.5);
 	vec2 wd = normalize(wind_direction + vec2(1e-4));
@@ -104,12 +106,15 @@ void vertex() {
 
 void fragment() {
 	vec4 tex = texture(leaf_texture, UV);
-	tex = mix(tex, vec4(0.42, 0.42, 0.42, 1.0), v_core);   // ядро темнее — читается как глубина
+	// Solid core of a leaf clump: darker (reads as depth), mottled like the leaves around it instead of a flat
+	// smooth patch.
+	float mottle = texture(noise_map, v_local.xy * 0.9 + v_local.zy * 0.55 + v_inst).g;
+	tex = mix(tex, vec4(vec3(0.3 + mottle * 0.3), 1.0), v_core);
 	if (v_fade < dither(FRAGCOORD.xy)) {
 		discard;
 	}
 	// тон: верх и внешняя сторона светлее, рисунок листьев добавляет «мазки»
-	float g = clamp(0.42 + v_nw.y * 0.15 + COLOR.r * 0.2 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
+	float g = clamp(0.4 + v_nw.y * 0.25 + COLOR.r * 0.2 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
 	vec3 col = g < 0.5 ? mix(leaf_dark, leaf_mid, g * 2.0) : mix(leaf_mid, leaf_light, g * 2.0 - 1.0);
 	col *= 1.0 + (v_inst - 0.5) * hue_variation + (COLOR.b - 0.5) * 0.04;
 	col *= 1.0 - ao_strength * COLOR.g * 0.5;

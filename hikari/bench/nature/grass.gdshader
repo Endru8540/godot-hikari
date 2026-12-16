@@ -52,8 +52,8 @@ uniform float push_strength : hint_range(0.0, 2.0) = 0.8;
 
 group_uniforms colors;
 uniform float root_darken : hint_range(0.0, 1.0) = 0.45;      // корень = цвет земли, темнее
-uniform float tip_lighten : hint_range(0.0, 1.0) = 0.4;      // кончики светлее
-uniform float tip_tint : hint_range(0.0, 1.0) = 0.2;          // доля tip_color на кончиках
+uniform float tip_lighten : hint_range(0.0, 1.0) = 0.5;      // кончики светлее
+uniform float tip_tint : hint_range(0.0, 1.0) = 0.32;          // доля tip_color на кончиках
 uniform vec3 root_color : source_color = vec3(0.20, 0.44, 0.18);
 uniform vec3 tip_color : source_color = vec3(0.44, 0.72, 0.22);
 uniform vec3 tip_color_alt : source_color = vec3(0.64, 0.76, 0.28); // жёлтые пятна
@@ -63,8 +63,8 @@ uniform float normal_blend : hint_range(0.0, 1.0) = 0.15;             // 0 — �
 
 group_uniforms lighting;
 uniform vec3 shadow_tint : source_color = vec3(0.36, 0.56, 0.74);
-uniform vec3 light_tint : source_color = vec3(1.0, 0.97, 0.82);
-uniform float shadow_level : hint_range(0.0, 1.0) = 0.42;
+uniform vec3 light_tint : source_color = vec3(1.0, 0.96, 0.76);
+uniform float shadow_level : hint_range(0.0, 1.0) = 0.48;
 uniform vec3 translucency_color : source_color = vec3(1.0, 0.95, 0.45);
 uniform float translucency : hint_range(0.0, 3.0) = 2.4;
 group_uniforms;

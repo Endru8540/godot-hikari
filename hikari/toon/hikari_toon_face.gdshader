@@ -48,9 +48,8 @@ void light() {
 		float threshold = 1.0 - (front * 0.5 + 0.5);
 		float lit = smoothstep(threshold - sdf_softness, threshold + sdf_softness, side > 0.0 ? sdf.r : sdf.g);
 		lit *= smoothstep(0.5 - cast_shadow_softness, 0.5 + cast_shadow_softness, ATTENUATION);
-		vec3 ramp = use_ramp_texture ? texture(ramp_texture, vec2(lit, 0.5)).rgb : mix(shadow_tint, vec3(1.0), lit);
-		DIFFUSE_LIGHT += LIGHT_COLOR * ramp / PI;
+		DIFFUSE_LIGHT += hikari_character_light(LIGHT_COLOR) * hikari_toon_shade(lit, ALBEDO) / PI;
 	} else {
-		hikari_toon_light(NORMAL, LIGHT, VIEW, LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL, 0.0, DIFFUSE_LIGHT, SPECULAR_LIGHT);
+		hikari_toon_light(NORMAL, LIGHT, VIEW, LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL, 0.0, ALBEDO, DIFFUSE_LIGHT, SPECULAR_LIGHT);
 	}
 }

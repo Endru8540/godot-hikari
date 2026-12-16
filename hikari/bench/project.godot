@@ -32,3 +32,14 @@ anti_aliasing/quality/msaa_3d=0
 [physics]
 
 jolt_physics_3d/queries/enable_ray_cast_face_index=true
+
+[shader_globals]
+
+hikari_sky_time={
+"type": "float",
+"value": 0.0
+}
+hikari_world_origin={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}

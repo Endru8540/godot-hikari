@@ -55,8 +55,8 @@ func _init() -> void:
 	# Colours: a deep meadow green with warm tips (the defaults read lime under the warm sun).
 	for kind in ["grass", "grass_far"]:
 		materials[kind].set_shader_parameter("root_color", Color(0.13, 0.3, 0.13))
-		materials[kind].set_shader_parameter("tip_color", Color(0.4, 0.62, 0.22))
-		materials[kind].set_shader_parameter("tip_color_alt", Color(0.66, 0.7, 0.3))
+		materials[kind].set_shader_parameter("tip_color", Color(0.54, 0.78, 0.25))
+		materials[kind].set_shader_parameter("tip_color_alt", Color(0.76, 0.8, 0.3))
 	materials.flowers.set_shader_parameter("size", 0.7) # Smaller than in the source project: big ones read as toys.
 	materials.spikes.set_shader_parameter("mask_channel", 3)
 	materials.spikes.set_shader_parameter("mask_threshold", 0.5)

@@ -69,7 +69,33 @@ const MIE_EXTINCTION := 4.44e-6 * 0.75
 const MIE_HEIGHT := 1200.0
 
 
+## Clouds of the kit sky: how fast they drift (1 = default), and coverage (0: clear, 1: overcast).
+@export_range(0.0, 10.0) var cloud_speed := 1.0
+@export_range(0.0, 1.0) var cloud_coverage := 0.55:
+	set(value):
+		cloud_coverage = value
+		apply()
+
+const SKY_TIME_UNIFORM := &"hikari_sky_time"
+const CLOUD_TEXTURE := "res://hikari_toon/hikari_clouds.png"
+
 var _clock := -1.0
+var _sky_time := 0.0
+static var _globals_ready := false
+
+
+## Registers the global shader uniform hikari_sky_time used by hikari_sky.gdshader (the cloud drift). Projects should
+## declare it in Project Settings > Shader Globals (the kit's bench does) so the sky compiles before this runs.
+static func ensure_shader_globals() -> void:
+	if _globals_ready:
+		return
+	_globals_ready = true
+	if not ProjectSettings.has_setting("shader_globals/" + SKY_TIME_UNIFORM):
+		RenderingServer.global_shader_parameter_add(SKY_TIME_UNIFORM, RenderingServer.GLOBAL_VAR_TYPE_FLOAT, 0.0)
+
+
+func _enter_tree() -> void:
+	ensure_shader_globals()
 
 
 func _ready() -> void:
@@ -78,6 +104,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# Cloud drift through a global uniform: changing it does not redraw the sky's reflection cubemap.
+	_sky_time += delta * cloud_speed
+	RenderingServer.global_shader_parameter_set(SKY_TIME_UNIFORM, _sky_time)
 	if hours_per_second > 0.0 and not Engine.is_editor_hint():
 		# Applied every ~36 in-game seconds, not every frame: each change makes the sky update its reflections.
 		_clock = fposmod(_clock + delta * hours_per_second, 24.0)
@@ -152,3 +181,6 @@ func apply() -> void:
 			sky_material.set_shader_parameter("use_custom_sun", true)
 			sky_material.set_shader_parameter("custom_sun_direction", dir)
 			sky_material.set_shader_parameter("custom_sun_radiance", Vector3.ONE * sun_energy)
+			if sky_material.get_shader_parameter("cloud_noise") == null and ResourceLoader.exists(CLOUD_TEXTURE):
+				sky_material.set_shader_parameter("cloud_noise", load(CLOUD_TEXTURE))
+			sky_material.set_shader_parameter("cloud_coverage", cloud_coverage)

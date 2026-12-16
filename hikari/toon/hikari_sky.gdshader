@@ -3,7 +3,15 @@
 // blue). The scattering is integrated only for the reflection cubemap (when the sun moves); the screen reads that
 // cubemap and adds the sun disk. (It used to integrate it again every frame at quarter resolution: 1-1.7 ms on a
 // phone for the same picture.) Sunsets and dawns come out of the physics.
+// On screen it also paints the anime parts of the sky: drifting 2.5D clouds (hikari_clouds.gdshaderinc) and layered
+// far mountain ranges fading into the horizon haze. They are left out of the reflection cubemap (it would have to
+// be redrawn as the clouds drift), and the drift reads the global uniform hikari_sky_time (TIME would also redraw the
+// cubemap every frame); HikariAtmosphere advances it.
 shader_type sky;
+
+#include "hikari_clouds.gdshaderinc"
+
+global uniform float hikari_sky_time;
 
 uniform float sun_intensity : hint_range(0.0, 100.0) = 20.0; // Sky brightness per unit of sun energy.
 uniform float rayleigh_scale : hint_range(0.0, 4.0) = 1.0; // More: bluer, denser sky.
@@ -21,6 +29,17 @@ uniform float viewer_height = 100.0; // Meters above the ground.
 uniform bool use_custom_sun = false;
 uniform vec3 custom_sun_direction = vec3(0.0, 1.0, 0.0);
 uniform vec3 custom_sun_radiance = vec3(1.0);
+
+group_uniforms clouds_light;
+uniform bool clouds_enabled = true;
+uniform float cloud_sun_scale : hint_range(0.0, 8.0) = 1.15; // Brightness of sunlit cloud tops (sun energy 1).
+group_uniforms mountains;
+uniform bool mountains_enabled = true;
+uniform vec3 mountain_albedo : source_color = vec3(0.2, 0.34, 0.3);
+uniform float mountain_height : hint_range(0.0, 0.3) = 0.1; // Tallest peaks of the nearest range (sine of elevation).
+uniform float mountain_haze : hint_range(0.0, 1.0) = 0.22; // Air in front of the nearest range; further ones get more.
+uniform float mountain_seed = 0.0; // Shifts the ranges around the horizon.
+group_uniforms;
 
 const float PLANET_RADIUS = 6360e3;
 const float ATMOSPHERE_RADIUS = 6460e3;
@@ -116,6 +135,55 @@ vec3 grade(vec3 c) {
 	return max(mix(vec3(luma), c, saturation), vec3(0.0));
 }
 
+// One range: the height of its ridge line around the horizon (0-1), smooth part only (for the light) or with the
+// small crags. az in turns; tiles at 1.
+float ridge_smooth(float az, float layer) {
+	float v = mountain_seed + layer * 0.29;
+	float envelope = texture(cloud_noise, vec2(az * 2.0, v + 0.6)).a;
+	float peaks = 1.0 - abs(texture(cloud_noise, vec2(az * (3.0 + layer), v)).r * 2.0 - 1.0);
+	float hills = texture(cloud_noise, vec2(az * 9.0, v + 0.41)).r;
+	return envelope * 0.55 + peaks * peaks * 0.3 + hills * 0.15;
+}
+
+float ridge_line(float az, float layer) {
+	float v = mountain_seed + layer * 0.29;
+	float crags = 1.0 - abs(texture(cloud_noise, vec2(az * 47.0, v + 0.13)).r * 2.0 - 1.0);
+	return ridge_smooth(az, layer) + crags * 0.01;
+}
+
+// Three ranges, far to near; each fades into the horizon haze, the further the more, and mist pools at their feet.
+// Lit from the sun by the slope of the ridge (sunward slopes bright, the sides facing away in cool shade); the tallest
+// range.
+vec3 far_mountains(vec3 dir, vec3 color, vec3 sun_dir, vec3 sun_light, vec3 sky_light) {
+	float az = atan(dir.x, dir.z) / TAU;
+	// Air in front of far land is blue (aerial perspective), even when the horizon glows gold at sunset.
+	vec3 horizon = textureLod(RADIANCE, normalize(vec3(dir.x, 0.02, dir.z)), 1.0).rgb * 2.0;
+	vec3 air = mix(horizon, textureLod(RADIANCE, normalize(vec3(dir.x, 0.25, dir.z)), 2.0).rgb * 2.0, 0.55);
+	vec3 radial = normalize(vec3(dir.x, 0.0, dir.z));
+	vec3 tangent = vec3(radial.z, 0.0, -radial.x);
+	for (int i = 2; i >= 0; i--) {
+		float layer = float(i);
+		float scale = mountain_height * (layer == 2.0 ? 1.15 : 1.0 - layer * 0.2);
+		float h = ridge_line(az, layer);
+		float top = (h - 0.25) * scale * 1.5;
+		if (dir.y > top) {
+			continue;
+		}
+		float e = 0.004;
+		float slope = (ridge_smooth(az + e, layer) - ridge_smooth(az - e, layer)) * scale * 1.5 / (2.0 * e * TAU);
+		vec3 normal = normalize(-radial * 0.6 + tangent * clamp(-slope * 3.0, -2.5, 2.5) + vec3(0.0, 0.7, 0.0));
+		float lit = smoothstep(-0.05, 0.3, dot(normal, sun_dir));
+		float below_top = (top - dir.y) / max(scale, 1e-3);
+		vec3 surface = mountain_albedo * (sun_light * lit * 0.6 + sky_light * 0.75);
+		// Haze: more for further ranges, and mist thickening toward each range's feet.
+		float haze = mountain_haze + layer * 0.2;
+		// Mist by elevation (the same for every column, so it lies flat in the valleys between the peaks).
+		haze = mix(haze, 1.0, smoothstep(scale * 0.35, -0.005, dir.y) * 0.8);
+		color = mix(surface, mix(air, horizon, smoothstep(0.02, -0.01, dir.y)), clamp(haze, 0.0, 0.97));
+	}
+	return color;
+}
+
 void sky() {
 	bool has_sun = use_custom_sun || LIGHT0_ENABLED;
 	vec3 sun_dir = use_custom_sun ? normalize(custom_sun_direction) : (LIGHT0_ENABLED ? normalize(LIGHT0_DIRECTION) : vec3(0.0, 1.0, 0.0));
@@ -134,6 +202,7 @@ void sky() {
 	} else {
 		// The mobile renderer keeps the reflection cubemap at half luminance (10-bit range); undo that here.
 		COLOR = textureLod(RADIANCE, EYEDIR, 0.0).rgb * 2.0;
+		vec3 air_sun = exp(-extinction(densities(viewer_height) * vec3(RAYLEIGH_HEIGHT, MIE_HEIGHT, 0.0) / max(sun_dir.y + 0.05, 0.05)));
 		if (has_sun) {
 			// Sun disk with a soft edge, dimmed by the air in front of it (reddens at sunset with the sky).
 			float angle = acos(clamp(dot(EYEDIR, sun_dir), -1.0, 1.0));
@@ -144,6 +213,16 @@ void sky() {
 			}
 			vec3 air = exp(-extinction(densities(viewer_height) * vec3(RAYLEIGH_HEIGHT, MIE_HEIGHT, 0.0) / max(EYEDIR.y + 0.05, 0.05)));
 			COLOR += disk * sun_top * sun_disk_strength * air;
+		}
+		// Sky light from above (blurred cubemap): the shade colour of clouds and mountains.
+		vec3 sky_light = textureLod(RADIANCE, vec3(0.0, 1.0, 0.0), 4.0).rgb * 2.0;
+		vec3 sun_light = sun_top * air_sun * cloud_sun_scale * smoothstep(-0.08, 0.05, sun_dir.y);
+		if (clouds_enabled) {
+			vec4 clouds = hikari_clouds(EYEDIR, sun_dir, sun_light, sky_light, hikari_sky_time);
+			COLOR = COLOR * (1.0 - clouds.a) + clouds.rgb;
+		}
+		if (mountains_enabled && EYEDIR.y < mountain_height * 1.2) {
+			COLOR = far_mountains(EYEDIR, COLOR, sun_dir, sun_light, sky_light);
 		}
 	}
 }

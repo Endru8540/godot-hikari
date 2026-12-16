@@ -192,6 +192,7 @@ func _convert_material(source: Material, kind: String) -> Material:
 		result.next_pass = outline
 
 	if result is ShaderMaterial and kind in ["face", "hair", "surface"]:
+		_apply_shade_preset(result as ShaderMaterial, kind, source.resource_name.to_lower())
 		_apply_mtoon(result as ShaderMaterial, mtoon, albedo_color)
 	if cutout and result is ShaderMaterial and info.has("alpha_scissor"):
 		(result as ShaderMaterial).set_shader_parameter(&"alpha_scissor", info["alpha_scissor"])
@@ -246,6 +247,24 @@ static func _read_source(p_source: Material) -> Dictionary:
 static func _param(p_material: ShaderMaterial, p_name: StringName, p_default: Variant) -> Variant:
 	var value: Variant = p_material.get_shader_parameter(p_name)
 	return p_default if value == null else value
+
+
+# Anime shade colours per kind of surface (MToon parameters, when the model has them, replace these):
+# skin shades warm and pink with a warm band at the shadow edge; hair and clothes shade cool (lavender-blue).
+static func _apply_shade_preset(p_material: ShaderMaterial, p_kind: String, p_name: String) -> void:
+	if p_kind == "face" or p_name.contains("_skin"):
+		p_material.set_shader_parameter(&"shadow_tint", Color(0.98, 0.78, 0.76))
+		p_material.set_shader_parameter(&"shadow_saturation", 0.35)
+		p_material.set_shader_parameter(&"terminator_strength", 0.28)
+		p_material.set_shader_parameter(&"terminator_color", Color(1.0, 0.66, 0.56))
+	elif p_kind == "hair":
+		p_material.set_shader_parameter(&"shadow_tint", Color(0.7, 0.68, 0.84))
+		p_material.set_shader_parameter(&"shadow_saturation", 0.5)
+		p_material.set_shader_parameter(&"terminator_strength", 0.06)
+	else:
+		p_material.set_shader_parameter(&"shadow_tint", Color(0.74, 0.72, 0.88))
+		p_material.set_shader_parameter(&"shadow_saturation", 0.5)
+		p_material.set_shader_parameter(&"terminator_strength", 0.12)
 
 
 # MToon gives the shadow colour directly (shade colour x texture); Hikari multiplies the lit albedo by a tint,
