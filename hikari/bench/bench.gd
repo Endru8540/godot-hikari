@@ -311,7 +311,7 @@ func _next_stage() -> void:
 	stage_started = true
 	stage_index += 1
 	stage_time = 0.0
-	samples = {"frame_ms": [], "cpu_ms": [], "gpu_ms": [], "process_ms": [], "draw_calls": [], "objects": [], "primitives": [], "video_mem": [], "texture_mem": [], "buffer_mem": [], "shadow_draw_calls": []}
+	samples = {"frame_ms": [], "cpu_ms": [], "gpu_ms": [], "process_ms": [], "draw_calls": [], "objects": [], "primitives": [], "video_mem": [], "texture_mem": [], "buffer_mem": [], "shadow_draw_calls": [], "shadow_primitives": []}
 	gpu_passes = {}
 	gpu_pass_frames = 0
 	if stage_index >= stages.size() or (only_stage > 0 and stage_index >= only_stage):
@@ -403,9 +403,10 @@ func _process(p_delta: float) -> void:
 	if finished:
 		live_label.visible = not results_panel.visible
 		if live_label.visible:
-			live_label.text = "FPS %.0f · GPU %.2f мс · полигонов %s · вызовов %d" % [
+			live_label.text = "FPS %.0f · GPU %.2f мс · полигонов %s (тени %s) · вызовов %d" % [
 				Engine.get_frames_per_second(), RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid),
 				_format_count(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+				_format_count(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)),
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
 		return
 
@@ -418,6 +419,7 @@ func _process(p_delta: float) -> void:
 		samples["draw_calls"].push_back(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		_sample_gpu_passes()
 		samples["shadow_draw_calls"].push_back(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
+		samples["shadow_primitives"].push_back(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME))
 		samples["objects"].push_back(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
 		samples["primitives"].push_back(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		samples["video_mem"].push_back(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED))
@@ -546,6 +548,7 @@ func _summarize(p_stage: Dictionary, p_samples: Dictionary) -> Dictionary:
 		"process_ms_avg": _average(p_samples["process_ms"]),
 		"draw_calls_avg": _average(p_samples["draw_calls"]),
 		"shadow_draw_calls_avg": _average(p_samples["shadow_draw_calls"]),
+		"shadow_primitives_avg": _average(p_samples["shadow_primitives"]),
 		"gpu_passes": _top_gpu_passes(12),
 		"objects_avg": _average(p_samples["objects"]),
 		"primitives_avg": _average(p_samples["primitives"]),
@@ -591,10 +594,10 @@ func _finish() -> void:
 	lines.append("ИТОГ: %d баллов по времени CPU/GPU · %d по FPS на экране   (%s, %s)" % [score, fps_score, info["rendering_method"], info["engine"]])
 	lines.append("%s · %s · %s · сборка %s" % [info["gpu"], info["device"], info["resolution"], info["engine_hash"]])
 	lines.append("")
-	lines.append("Стадия | FPS ср. | 1% low | кадр мс | CPU мс | скрипты мс | GPU мс | вызовов | полигонов | VRAM МиБ")
+	lines.append("Стадия | FPS ср. | 1% low | кадр мс | CPU мс | скрипты мс | GPU мс | вызовов | полигонов (из них тени) | VRAM МиБ")
 	for r in results:
 		lines.append("%s\n    %.1f | %.1f | %.2f | %.2f | %.2f | %.2f | %.0f | %s | %.0f" % [
-			r["title"], r["fps_avg"], r["fps_1pct_low"], r["frame_ms_avg"], r["render_cpu_ms_avg"], r["process_ms_avg"], r["render_gpu_ms_avg"], r["draw_calls_avg"], _format_count(r["primitives_avg"]), r["video_mem_mib_max"]])
+			r["title"], r["fps_avg"], r["fps_1pct_low"], r["frame_ms_avg"], r["render_cpu_ms_avg"], r["process_ms_avg"], r["render_gpu_ms_avg"], r["draw_calls_avg"], "%s (%s)" % [_format_count(r["primitives_avg"]), _format_count(r.get("shadow_primitives_avg", 0.0))], r["video_mem_mib_max"]])
 	lines.append("")
 	if not results.is_empty() and not results[0]["gpu_passes"].is_empty():
 		lines.append("")
