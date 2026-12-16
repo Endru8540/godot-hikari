@@ -28,6 +28,20 @@ Base: Godot 4.8 RC (`master` at `300b860b`, 2026-12-09).
 | Uncapped presentation on Android | All | V-Sync Disabled uses mailbox when immediate is missing; Swappy frame pacing only with V-Sync. |
 | GPU streaming steps | Forward+, Mobile, Hikari | Streamed textures copy resident mipmaps on the GPU. Dropping detail reads nothing from disk; adding detail reads only the new levels. |
 
+## World effects (FX, `hikari/PLAN_FX.md`)
+
+| Effect | Where | Phone cost (Adreno 810) |
+| --- | --- | --- |
+| Effect buffers (frame split, depth, normals, Hi-Z, velocity) | Hikari | only when an effect needs them |
+| Mobile TAA, FSR 1 fused with the tonemapper (single pass + sharpening) | Hikari | TAA instead of MSAA 4x: about -9 ms |
+| Water `HikariWater` (FFT flipbook, mirror SSR, glitter, caustics, foam) | kit + engine | 3.2-3.5 ms |
+| Physical sky, `HikariAtmosphere` (time of day, haze), sun rays | kit + engine | rays about 0.6 ms |
+| `HikariGrade` LUT, vignette, grain, chromatic aberration, motion blur | kit + engine | grade +0.4 ms, motion blur about 2 ms |
+| Probe GI `HikariGI` (sky occlusion + time-of-day sun bounce) | kit + engine | 0.6 ms per vertex (mobile default), about 3 ms per pixel |
+| Motion vector pass without lighting; outlines cast no shadows | Hikari | free; pixel-identical / near-identical |
+
+How to use all of it: **`hikari/HIKARI_GUIDE.md`**. Next: **`hikari/PLAN_WORLD.md`** (open world).
+
 ## Settings
 
 | Setting | Default | Notes |
@@ -49,7 +63,7 @@ All images were rendered by this build with `hikari/tests`. Pixel values are 8-b
 
 ![Mobile, Hikari, Forward+ with 96 lights](lights_96_mobile_hikari_forwardplus.png)
 
-Not measured yet: frame times and memory on real devices (Nothing Phone 3a / Adreno 710, desktop GPU).
+Device measurements: see the tables in `HIKARI_GUIDE.md` (Nothing Phone 3a, Adreno 810). PC (RTX 5060 Laptop) run of the FX build: pending.
 lavapipe has no lazily allocated memory, so transient MSAA is exercised for correctness only.
 
 ## Running the tests
