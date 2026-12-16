@@ -66,7 +66,7 @@ varying vec3 v_petal;
 varying float v_part;
 
 float cloud_shadow(vec2 xz) {
-	float n = texture(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r;
+	float n = textureLod(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r;
 	return 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1, n) * cloud_shadow_strength;
 }
 
@@ -99,10 +99,11 @@ void vertex() {
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	v_petal = pow(INSTANCE_CUSTOM.rgb, vec3(2.2));   // палитра задана в sRGB
 	v_part = COLOR.g;
+	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
+	v_cloud = cloud_shadow(v_wxz);
 }
 
 void fragment() {
-	v_cloud = cloud_shadow(v_wxz);
 	vec3 petal = v_petal * petal_brightness;
 	vec3 col = mix(stem_color, center_color, step(0.25, v_part));
 	col = mix(col, petal, step(0.75, v_part));

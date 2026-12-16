@@ -97,6 +97,9 @@ void vertex() {
 	v_fade = capture_mode ? 1.0 : 1.0 - smoothstep(lod_end - lod_fade, lod_end, dist);
 	v_inst = INSTANCE_CUSTOM.r;
 	VERTEX *= step(0.001, v_fade);   // полностью исчезнувшие — вырожденные треугольники (без растеризации)
+	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
+	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
+		textureLod(noise_map, (v_wxz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r) * cloud_shadow_strength;
 }
 
 void fragment() {
@@ -105,8 +108,6 @@ void fragment() {
 	if (v_fade < dither(FRAGCOORD.xy)) {
 		discard;
 	}
-	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
-		texture(noise_map, (v_wxz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r) * cloud_shadow_strength;
 	// тон: верх и внешняя сторона светлее, рисунок листьев добавляет «мазки»
 	float g = clamp(0.42 + v_nw.y * 0.15 + COLOR.r * 0.2 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
 	vec3 col = g < 0.5 ? mix(leaf_dark, leaf_mid, g * 2.0) : mix(leaf_mid, leaf_light, g * 2.0 - 1.0);

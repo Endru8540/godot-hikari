@@ -64,7 +64,7 @@ varying vec3 v_wnormal;
 varying float v_local_y;
 
 float cloud_shadow(vec2 xz) {
-	float n = texture(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r;
+	float n = textureLod(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r;
 	return 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1, n) * cloud_shadow_strength;
 }
 
@@ -74,10 +74,11 @@ void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_local_y = VERTEX.y;
+	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
+	v_cloud = cloud_shadow(v_world.xz);
 }
 
 void fragment() {
-	v_cloud = cloud_shadow(v_world.xz);
 	vec3 n = normalize(v_wnormal);
 	vec3 bw = pow(abs(n), vec3(blend_sharpness));
 	bw /= (bw.x + bw.y + bw.z);

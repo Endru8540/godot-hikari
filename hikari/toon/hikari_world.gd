@@ -82,6 +82,7 @@ var _refresh_clock := 0.0
 var _last_refresh_position := Vector3(INF, INF, INF)
 var _attach_ms_max := 0.0
 var _velocity := Vector3.ZERO
+var _free_queue: Array[Node3D] = [] # Roots of unloaded nodes, freed a few per frame (freeing is main-thread work).
 var _previous_focus := Vector3(INF, INF, INF)
 static var _globals_ready := false
 
@@ -106,6 +107,9 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	for root in _free_queue:
+		root.queue_free()
+	_free_queue.clear()
 	for key: Vector3i in _tasks:
 		WorkerThreadPool.wait_for_task_completion(_tasks[key])
 	_tasks.clear()
@@ -162,6 +166,8 @@ func _process(delta: float) -> void:
 	_collect_results()
 	_start_tasks()
 	_make_collisions(p)
+	for i in mini(_free_queue.size(), 2):
+		_free_queue.pop_front().queue_free() # In order: children (unloaded first) before their parents.
 	_stats_clock += delta
 	if _stats_clock > 0.5:
 		_stats_clock = 0.0
@@ -457,7 +463,15 @@ func _free_node(p_node: _WorldNode) -> void:
 	if index >= 0:
 		_queue.remove_at(index)
 	if p_node.root:
-		p_node.root.queue_free()
+		# Hidden now and out of the visibility hierarchy (its own visibility parent dropped first), freed over the next
+		# frames.
+		for geometry in p_node.geometries:
+			geometry.visibility_parent = NodePath()
+		p_node.root.visible = false
+		# Renamed: a node built again for the same key takes the name, and its children's visibility parents
+		# (node paths) must find the new one, not this.
+		p_node.root.name = "Unloaded_%d" % p_node.root.get_instance_id()
+		_free_queue.push_back(p_node.root)
 		p_node.root = null
 		p_node.lod = null
 		p_node.geometries.clear()
@@ -478,11 +492,13 @@ func _rebase(p_target: Node3D) -> void:
 		if node.root:
 			_place(node)
 	p_target.global_position -= shift
+	p_target.reset_physics_interpolation() # A jump, not a movement to smooth over.
 	_previous_focus = Vector3(INF, INF, INF)
 	RenderingServer.global_shader_parameter_set(ORIGIN_UNIFORM, origin)
 	for item in get_tree().get_nodes_in_group(_SHIFT_GROUP):
 		if item is Node3D and item != p_target and not is_ancestor_of(item):
 			(item as Node3D).global_position -= shift
+			item.reset_physics_interpolation()
 	# Hikari: temporal effects reproject across the jump (stock Godot has no such call).
 	if RenderingServer.has_method("hikari_shift_origin"):
 		RenderingServer.call("hikari_shift_origin", shift)

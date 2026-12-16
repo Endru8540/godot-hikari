@@ -81,6 +81,7 @@ varying float v_t;
 varying float v_rand;
 varying vec2 v_root;
 varying vec3 v_base;
+varying float v_macro;
 varying float v_wave; // Wind wave crest: the grass bends and catches the light, so waves read across the field.
 
 vec2 map_uv(vec2 xz) {
@@ -88,7 +89,7 @@ vec2 map_uv(vec2 xz) {
 }
 
 float cloud_shadow(vec2 xz) {
-	float n = texture(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r;
+	float n = textureLod(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r;
 	return 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1, n) * cloud_shadow_strength;
 }
 
@@ -134,17 +135,14 @@ void vertex() {
 	v_rand = fract(COLOR.b + INSTANCE_CUSTOM.r);
 	v_root = root.xz;
 	v_base = textureLod(color_map, map_uv(root.xz), 2.0).rgb;
-	// The terrain's large soft variation (terrain.gdshader), so the grass matches the ground it grows from.
-	vec2 aw = root.xz + hikari_world_origin.xz;
-	float terrain_macro = textureLod(noise_map, aw / 140.0, 0.0).g * 0.6 + textureLod(noise_map, aw / 37.0, 0.0).b * 0.4;
-	v_base *= 0.86 + terrain_macro * 0.28;
+	// Yellow-green patches across the field (per clump).
+	v_macro = smoothstep(0.35, 0.65, textureLod(noise_map, (root.xz + hikari_world_origin.xz) / macro_scale, 0.0).r);
+	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
+	v_cloud = cloud_shadow(root.xz);
 }
 
 void fragment() {
-	v_cloud = cloud_shadow(v_root);
-	vec4 nz = texture(noise_map, (v_root + hikari_world_origin.xz) / macro_scale);
-	float macro = smoothstep(0.35, 0.65, nz.r);
-	vec3 tip = mix(tip_color, tip_color_alt, macro * 0.6);
+	vec3 tip = mix(tip_color, tip_color_alt, v_macro * 0.6);
 	vec3 base_tip = mix(v_base * (1.0 + tip_lighten), tip, tip_tint);
 	base_tip *= 1.0 + (v_rand - 0.5) * color_variation;
 	vec3 root = mix(v_base * (1.0 - root_darken), root_color, 0.25);

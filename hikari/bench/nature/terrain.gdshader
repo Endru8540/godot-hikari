@@ -63,10 +63,16 @@ group_uniforms;
 varying vec3 v_world;
 varying vec4 v_weights;
 varying float v_cloud;
+varying vec3 v_base;
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_weights = CUSTOM0;
+	v_base = pow(COLOR.rgb, vec3(2.2)); // The vertex colour is sRGB.
+	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
+	vec2 axz = v_world.xz + hikari_world_origin.xz;
+	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
+		textureLod(noise_map, axz / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r) * cloud_shadow_strength;
 }
 
 float blend_edge(float w, float n, float h) {
@@ -79,14 +85,14 @@ void fragment() {
 	float dist = length(VERTEX);
 	// Fine detail (strokes, normal maps) only near the camera; far away the mipmapped colours are enough.
 	float detail = 1.0 - smoothstep(detail_distance * 0.6, detail_distance, dist);
-	vec4 nz = texture(noise_map, a.xz / 24.0);
-	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
-		texture(noise_map, a.xz / cloud_shadow_scale + TIME * cloud_shadow_speed).r) * cloud_shadow_strength;
+	// Edge noise for the layer borders: only where there is a layer besides grass (most of the ground has none).
+	vec4 nz = vec4(0.5);
+	if (max(max(v_weights.r, v_weights.g), max(v_weights.b, v_weights.a)) > 0.02) {
+		nz = texture(noise_map, a.xz / 24.0);
+	}
 
-	vec3 base = pow(COLOR.rgb, vec3(2.2)); // The vertex colour is sRGB.
-	// Large soft variation (sunny and lusher patches), seen from afar too.
-	float macro = texture(noise_map, a.xz / 140.0).g * 0.6 + nz.b * 0.4;
-	base *= 0.86 + macro * 0.28;
+	// Grass colour (with its large soft variation, made by the world source) from the vertices.
+	vec3 base = v_base;
 	vec3 col = base * grass_brightness;
 	if (detail > 0.0) {
 		// Painted grass strokes up close.

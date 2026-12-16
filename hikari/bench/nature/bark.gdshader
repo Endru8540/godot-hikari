@@ -52,7 +52,7 @@ float dither(vec2 p) {
 }
 
 float cloud_shadow(vec2 xz) {
-	float n = texture(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r;
+	float n = textureLod(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r;
 	return 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1, n) * cloud_shadow_strength;
 }
 
@@ -67,10 +67,11 @@ void vertex() {
 	float sc = length(MODEL_MATRIX[0].xyz);
 	VERTEX += (vec4(offs, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4);
 	v_fade = capture_mode ? 1.0 : 1.0 - smoothstep(lod_end - lod_fade, lod_end, distance(MAIN_CAM_INV_VIEW_MATRIX[3].xyz, origin));
+	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
+	v_cloud = cloud_shadow(v_wxz);
 }
 
 void fragment() {
-	v_cloud = cloud_shadow(v_wxz);
 	if (v_fade < dither(FRAGCOORD.xy)) {
 		discard;
 	}

@@ -178,6 +178,11 @@ func _ready() -> void:
 	# Uncapped. Android has no "disabled" present mode, so it asks for mailbox (uncapped, no tearing); the project
 	# also turns off Android frame pacing (Swappy), which would otherwise hold the frame rate to 60, 30, 20 FPS.
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX if OS.get_name() == "Android" else DisplayServer.VSYNC_DISABLED)
+	if world_mode:
+		# The world is played, not only measured: frames paced to the display (Swappy on Android picks a steady 30,
+		# 40, 60... and the refresh rate), instead of uneven uncapped frames that make movement stutter. The GPU
+		# times are measured all the same.
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 	viewport_rid = get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport_rid, true)
 
@@ -278,9 +283,16 @@ func _build_streamed_world() -> void:
 	add_child(grass_node)
 	for character in characters:
 		character.visible = false
+	# Physics interpolation: the player moves on the 60 Hz physics tick, frames come at another rate; interpolated,
+	# its motion is even in every frame (uninterpolated, it advanced 0, 1 or 2 ticks per frame: a stutter that felt
+	# like the speed dropping). Everything else here moves per frame, so it is not interpolated.
+	get_tree().physics_interpolation = true
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	player = BenchPlayer.new()
 	player.world = world_node
+	player.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 	add_child(player)
+	player.visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	player.teleport(world_node.to_global_position(Vector3(WORLD_START.x, world_source.height_at(WORLD_START.x, WORLD_START.z) + 0.05, WORLD_START.z)))
 	player_rig = BenchCameraRig.new()
 	player_rig.target = player
@@ -1329,6 +1341,9 @@ func _fill_settings() -> void:
 				func(): return world_node.split_factor, func(v): world_node.split_factor = v)
 		_settings_slider("Потоки генерации", "Сколько узлов мира строится одновременно в фоне.", 1.0, 6.0, 1.0,
 				func(): return world_node.max_tasks, func(v): world_node.max_tasks = int(v), func(v): return "%d" % v)
+		_settings_toggle("Плавные кадры (V-Sync)", "Кадры в такт экрану (на Android — Swappy: ровные 30/40/60/120). Без него FPS выше, но кадры неровные и движение дёргается.",
+				func(): return DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED,
+				func(v): DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if v else (DisplayServer.VSYNC_MAILBOX if OS.get_name() == "Android" else DisplayServer.VSYNC_DISABLED)))
 		_settings_section("Трава и цветы")
 		_settings_slider("Плотность травы", "Доля пучков травы и цветов (0 — без травы). Трава — одна из главных нагрузок на вершины.", 0.0, 1.0, 0.05,
 				func(): return grass_node.density, func(v): grass_node.configure(grass_node.radius_near, grass_node.radius_far, v), func(v): return "%d%%" % roundi(v * 100.0))

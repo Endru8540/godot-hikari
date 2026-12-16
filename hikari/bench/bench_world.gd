@@ -20,6 +20,7 @@ var _forest := FastNoiseLite.new()
 var _grove := FastNoiseLite.new()
 var _meadow := FastNoiseLite.new()
 var _paths := FastNoiseLite.new()
+var _macro := FastNoiseLite.new()
 
 
 func _init() -> void:
@@ -53,6 +54,11 @@ func _init() -> void:
 	_paths.frequency = 1.0 / 420.0
 	_paths.fractal_octaves = 2
 	_paths.seed = 71
+	# Large soft light and dark patches on the grass (were two texture reads per pixel in the shaders).
+	_macro.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_macro.frequency = 1.0 / 90.0
+	_macro.fractal_octaves = 2
+	_macro.seed = 83
 	nature = BenchNature.new()
 
 
@@ -84,7 +90,9 @@ func grass_color(x: float, z: float, h: float) -> Color:
 	var m := _meadow.get_noise_2d(x, z) * 0.5 + 0.5
 	var c := Color(0.36, 0.58, 0.27).lerp(Color(0.54, 0.64, 0.3), smoothstep(0.5, 0.9, m))
 	c = c.lerp(Color(0.26, 0.45, 0.24), forest_at(x, z, h) * 0.75)
-	return c.lerp(Color(0.5, 0.6, 0.42), smoothstep(SNOW_HEIGHT - 50.0, SNOW_HEIGHT, h)) # Alpine.
+	c = c.lerp(Color(0.5, 0.6, 0.42), smoothstep(SNOW_HEIGHT - 50.0, SNOW_HEIGHT, h)) # Alpine.
+	var v := 0.93 + _macro.get_noise_2d(x, z) * 0.16
+	return Color(c.r * v, c.g * v, c.b * v)
 
 
 ## Ground layers (earth, rock, sand, snow) at a point with ground normal p_n.
@@ -283,11 +291,11 @@ func build_node(p_level: int, p_index: Vector2i, p_size: float) -> Node3D:
 				heights[j * (LEAF_CELLS + 1) + i] = src[(j + 1) * w + i + 1]
 		root.set_meta("hikari_collision", {"resolution": LEAF_CELLS, "cell": p_size / LEAF_CELLS, "heights": heights, "extra": colliders})
 		return root
-	# Bigger nodes: impostors of the same trees (every tree up to 256 m nodes; then fewer and bigger, as a forest
+	# Bigger nodes: impostors of the same trees (every tree up to 128 m nodes; then fewer and bigger, as a forest
 	# seen from kilometres away still reads as the same forest).
 	var chunks := int(p_size / 64.0)
-	var every := 1 if p_level <= 2 else (2 if p_level == 3 else 4)
-	var scale := 1.0 if p_level <= 2 else (1.2 if p_level == 3 else 1.45)
+	var every: int = [1, 1, 2, 3, 5][mini(p_level, 4)]
+	var scale: float = [1.0, 1.0, 1.2, 1.4, 1.65][mini(p_level, 4)]
 	var trees := {"broadleaf": [], "conifer": [], "blossom": [], "autumn": []}
 	for cz in chunks:
 		for cx in chunks:
