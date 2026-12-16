@@ -110,7 +110,8 @@ func _update_params() -> void:
 	_update_bounce()
 	if not _bounce_a_texture:
 		return
-	var origin := data.origin
+	# The box follows the node (it was baked centred on it), so a floating origin shift (HikariWorld) moves it along.
+	var origin := global_position - data.size * 0.5
 	RenderingServer.global_shader_parameter_set("hikari_gi_volume", Vector4(origin.x, origin.y, origin.z, 1.0))
 	RenderingServer.global_shader_parameter_set("hikari_gi_volume_size", Vector4(data.size.x, data.size.y, data.size.z, 1.0 / maxf(edge_fade, 0.001)))
 	RenderingServer.global_shader_parameter_set("hikari_gi_grid", Vector4(data.grid.x, data.grid.y, data.grid.z, 0.0))

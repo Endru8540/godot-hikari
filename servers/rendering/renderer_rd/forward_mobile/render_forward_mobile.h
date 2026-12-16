@@ -662,6 +662,13 @@ protected:
 public:
 	virtual void hikari_set_character_shadow(RID p_light_instance, const Projection &p_projection, const Transform3D &p_transform, float p_farplane, float p_texel_size, uint32_t p_size, const PagedArray<RenderGeometryInstance *> *p_casters) override;
 
+	// Floating origin (RenderingServer::hikari_shift_origin): an offset waits for the next frame's renders, which see
+	// the previous camera moved by it when reprojecting.
+	Vector3 hikari_origin_shift_pending;
+	Vector3 hikari_origin_shift;
+	uint64_t hikari_origin_shift_frame = UINT64_MAX;
+	virtual void hikari_shift_origin(const Vector3 &p_offset) override { hikari_origin_shift_pending += p_offset; }
+
 protected:
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;

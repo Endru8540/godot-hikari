@@ -1197,6 +1197,11 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 	RENDER_TIMESTAMP("Setup 3D Scene");
 	_hikari_gi_update();
+	if (hikari_origin_shift_pending != Vector3()) {
+		hikari_origin_shift = hikari_origin_shift_pending;
+		hikari_origin_shift_pending = Vector3();
+		hikari_origin_shift_frame = RSG::rasterizer->get_frame_number();
+	}
 
 	bool has_depth_texture_override = false;
 	bool supports_depth_resolve = RenderingDevice::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE);
@@ -1838,7 +1843,14 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				Projection correction;
 				correction.set_depth_correction(true);
 				const Projection current_view_projection = correction * sd->cam_projection * Projection(sd->cam_transform.affine_inverse());
-				const Projection previous_view_projection = correction * sd->prev_cam_projection * Projection(sd->prev_cam_transform.affine_inverse());
+				// Floating origin: everything moved by -offset this frame; the previous camera too, for depth reprojection.
+				// (Motion vectors of moving objects stay right as they are: their previous transform and the previous
+				// camera are both in the old coordinates.)
+				Transform3D previous_camera = sd->prev_cam_transform;
+				if (hikari_origin_shift_frame == RSG::rasterizer->get_frame_number()) {
+					previous_camera.origin -= hikari_origin_shift;
+				}
+				const Projection previous_view_projection = correction * sd->prev_cam_projection * Projection(previous_camera.affine_inverse());
 				const Projection reprojection = previous_view_projection * current_view_projection.inverse();
 				const Vector2 jitter = rb->get_use_taa() ? sd->taa_jitter : Vector2();
 				RID taa_result;

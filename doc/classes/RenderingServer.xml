@@ -1841,6 +1841,13 @@
 				Returns [code]true[/code] if the OS supports a certain [param feature]. Features might be [code]s3tc[/code], [code]rgtc[/code], [code]bptc[/code], [code]etc[/code], [code]etc2[/code], [code]astc[/code], and [code]astc_hdr[/code].
 			</description>
 		</method>
+		<method name="hikari_shift_origin">
+			<return type="void" />
+			<param index="0" name="offset" type="Vector3" />
+			<description>
+				Hikari only. Tells the renderer that the world and the camera were moved by [code]-offset[/code] this frame (floating origin, as [code]HikariWorld[/code] does), so TAA and motion blur reproject the previous frame into the new coordinates instead of seeing a jump. Call it in the same frame as the move.
+			</description>
+		</method>
 		<method name="instance_attach_object_instance_id">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />

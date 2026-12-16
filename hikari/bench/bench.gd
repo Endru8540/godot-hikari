@@ -64,6 +64,27 @@ const FX_SHELVED_STAGES := [
 const FX_DEBUG_VIEWS := ["Обычный вид", "Глубина", "Нормали", "Шероховатость", "Hi-Z", "Скорость", "AO"]
 
 var stages: Array = STAGES.duplicate()
+
+# W-1: a big streamed world (HikariWorld + BenchWorld), with --world instead of the arena stages.
+const WORLD_STAGES := [
+	{"id": "world_load", "title": "W-1. Мир: загрузка старта (камера стоит)", "diagnostic": false},
+	{"id": "world_walk", "title": "W-1. Мир: бег по земле, 6 м/с", "diagnostic": false},
+	{"id": "world_ride", "title": "W-1. Мир: езда, 22 м/с", "diagnostic": false},
+	{"id": "world_fly", "title": "W-1. Мир: полёт над лесами и горами, 70 м/с, 120 м", "diagnostic": false},
+	{"id": "world_far", "title": "W-1. Мир: телепорт на 12 км (сдвиг начала координат) и бег", "diagnostic": false},
+]
+const WORLD_START := Vector3(40.0, 0.0, 40.0) # Absolute start of the paths.
+var world_mode := false
+var world_node: HikariWorld
+var world_source: BenchWorld
+var world_path_origin := Vector3.ZERO # Absolute start of the current stage's path.
+var world_speed := 0.0
+var world_height := 1.7
+var world_pitch := -0.08
+var world_wait_settled := false
+var world_wait_time := 0.0
+var world_built_at_start := 0
+var world_cam_height := 0.0 # Smoothed ground height under the camera.
 var animate_face := true
 var animate_bones := true
 var warmup_sec := WARMUP_SEC
@@ -142,8 +163,12 @@ func _ready() -> void:
 	_build_hud()
 	_build_world()
 	_build_characters()
-	_build_lights()
-	_build_objects()
+	if world_mode:
+		stages = WORLD_STAGES.duplicate()
+		_build_streamed_world()
+	else:
+		_build_lights()
+		_build_objects()
 	only_stage = mini(only_stage, stages.size())
 	if only_stage > 0:
 		for i in only_stage - 1:
@@ -168,6 +193,8 @@ func _apply_window_args() -> void:
 			stages.append_array(DIAG_STAGES)
 		elif arg == "--fx":
 			stages.append_array(FX_STAGES)
+		elif arg == "--world":
+			world_mode = true
 		elif arg == "--fx-shelved":
 			stages.append_array(FX_SHELVED_STAGES)
 		elif arg.begins_with("--stage="):
@@ -183,6 +210,83 @@ func _apply_window_args() -> void:
 
 
 # --- Scene -------------------------------------------------------------------------------------------------
+
+# The streamed world (W-1), set up like a game would: physical sky and time of day, cascaded sun shadows, TAA, 3D at
+# 0.67 with FSR, colour grade. One character runs ahead of the camera on the ground stages.
+func _build_streamed_world() -> void:
+	ground.visible = false
+	camera.far = 5000.0
+	camera.near = 0.1
+	var sky_material := ShaderMaterial.new()
+	sky_material.shader = load("res://hikari_toon/hikari_sky.gdshader")
+	env.sky.sky_material = sky_material
+	env.ambient_light_energy = 1.0
+	atmosphere_node = HikariAtmosphere.new()
+	atmosphere_node.sun = sun
+	atmosphere_node.world_environment = world_env_node
+	atmosphere_node.time_of_day = 10.5
+	atmosphere_node.haze = 1.0
+	atmosphere_node.haze_distance = 3500.0 # Kilometres of view: the horizon softens, the land keeps its colour.
+	add_child(atmosphere_node)
+	grade_node = HikariGrade.new()
+	grade_node.world_environment = world_env_node
+	atmosphere_node.grade = grade_node
+	add_child(grade_node)
+	ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.15)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 120.0
+	var vp := get_viewport()
+	vp.use_taa = true
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+	vp.scaling_3d_scale = 0.67
+	for i in characters.size():
+		characters[i].visible = i == 0
+	world_source = BenchWorld.new()
+	world_node = HikariWorld.new()
+	world_node.source = world_source
+	world_node.focus = camera
+	world_node.origin_shifted.connect(func(offset: Vector3): orbit_target -= offset)
+	add_child(world_node)
+
+
+func _world_path(p_start: Vector3, p_speed: float, p_height: float, p_pitch: float) -> void:
+	world_path_origin = p_start
+	world_speed = p_speed
+	world_height = p_height
+	world_pitch = p_pitch
+	world_wait_time = 0.0
+	world_cam_height = -INF
+	_animate_world_camera()
+
+
+# Absolute position along the stage's path: mostly straight, slowly winding, the same on every run.
+func _world_path_at(p_time: float) -> Vector3:
+	var distance := p_time * world_speed
+	return world_path_origin + Vector3(distance * 0.3 + 120.0 * sin(distance / 600.0), 0.0, distance)
+
+
+func _animate_world_camera() -> void:
+	var t := maxf(stage_time, 0.0)
+	var a := _world_path_at(t)
+	var ahead := _world_path_at(t + 2.0) if world_speed > 0.0 else a + Vector3(0, 0, 10)
+	var ground_h := world_source.height_at(a.x, a.z)
+	if world_speed > 30.0:
+		# Flying: follow the terrain loosely (the highest ground a little ahead), not every bump.
+		ground_h = maxf(ground_h, world_source.height_at(ahead.x, ahead.z))
+	world_cam_height = ground_h if world_cam_height == -INF else lerpf(world_cam_height, ground_h, clampf(get_process_delta_time() * (1.5 if world_speed > 30.0 else 8.0), 0.0, 1.0))
+	var cam_abs := Vector3(a.x, world_cam_height + world_height, a.z)
+	camera.position = world_node.to_global_position(cam_abs)
+	var forward := Vector3(ahead.x - a.x, 0.0, ahead.z - a.z).normalized()
+	camera.basis = Basis.looking_at(forward.rotated(forward.cross(Vector3.UP).normalized(), world_pitch) if forward != Vector3.ZERO else Vector3.FORWARD, Vector3.UP)
+	# The character runs a few metres ahead on the ground stages.
+	var character := characters[0]
+	character.visible = world_height < 5.0
+	if character.visible:
+		var c_abs := cam_abs + forward * 4.5
+		c_abs.y = world_source.height_at(c_abs.x, c_abs.z)
+		character.position = world_node.to_global_position(c_abs)
+		character.basis = Basis.looking_at(-forward, Vector3.UP)
 
 func _build_world() -> void:
 	env = Environment.new()
@@ -332,6 +436,11 @@ func _build_objects() -> void:
 # --- Stages ------------------------------------------------------------------------------------------------
 
 func _next_stage() -> void:
+	if stage_started and world_mode and stage_index >= 0 and stage_index < stages.size():
+		# Streaming over the stage: nodes built, the longest main-thread attach, the world's node count.
+		var entry: Dictionary = stages[stage_index].duplicate()
+		entry["title"] += " [узлов %d, чанков %d, построено %d, вставка до %.1f мс, сдвигов %d]" % [world_node.stats.nodes, world_node.stats.chunks, world_node.stats.built - world_built_at_start, world_node.stats.attach_ms_max, world_node.stats.shifts]
+		stages[stage_index] = entry
 	if stage_started:
 		results.push_back(_summarize(stages[stage_index], samples))
 	stage_started = true
@@ -345,6 +454,10 @@ func _next_stage() -> void:
 		return
 
 	print("HIKARI_BENCH_STAGE ", stages[stage_index]["id"]) # Marks the stage in logs, such as --gpu-profile output.
+	if world_mode:
+		world_built_at_start = world_node.stats.built
+		world_node.stats.attach_ms_max = 0.0
+		world_node.set("_attach_ms_max", 0.0)
 	_apply_stage(stages[stage_index]["id"])
 
 
@@ -407,6 +520,18 @@ func _apply_stage(p_id: String) -> void:
 				atmosphere_node.grade = grade
 			ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.18)
 			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
+		"world_load":
+			_world_path(WORLD_START, 0.0, 1.7, -0.08)
+			world_wait_settled = true
+		"world_walk":
+			_world_path(WORLD_START, 6.0, 1.7, -0.08)
+		"world_ride":
+			_world_path(WORLD_START + Vector3(0, 0, 600), 22.0, 3.0, -0.1)
+		"world_fly":
+			_world_path(WORLD_START + Vector3(0, 0, -900), 70.0, 120.0, -0.28)
+		"world_far":
+			_world_path(WORLD_START + Vector3(12000.0, 0.0, 3000.0), 6.0, 1.7, -0.08)
+			world_wait_settled = true
 		"fx_gi":
 			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", false) # Per pixel here, whatever the platform default.
 			_bake_gi()
@@ -484,8 +609,20 @@ func _process(p_delta: float) -> void:
 				_format_count(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 				_format_count(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)),
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
+			if world_mode:
+				live_label.text += "\nМир: узлов %d · чанков %d · строится %d · очередь %d · начало координат %.0f, %.0f км" % [world_node.stats.nodes, world_node.stats.chunks, world_node.stats.building, world_node.stats.queued, world_node.origin.x / 1000.0, world_node.origin.z / 1000.0]
 		return
 
+	if world_wait_settled:
+		# The stage waits until everything around the camera is loaded, and records how long that took.
+		world_wait_time += p_delta
+		if world_node.is_settled() and world_wait_time > 0.3:
+			world_wait_settled = false
+			var entry: Dictionary = stages[stage_index].duplicate()
+			entry["title"] += " (загрузка %.1f с)" % world_wait_time
+			stages[stage_index] = entry
+		hud.text = "%s\nзагрузка мира %.1f с · узлов %d · строится %d · в очереди %d" % [stages[stage_index]["title"], world_wait_time, world_node.stats.nodes, world_node.stats.building, world_node.stats.queued]
+		return
 	if stage_hold:
 		return
 	stage_time += p_delta
@@ -526,6 +663,8 @@ func _process(p_delta: float) -> void:
 func _animate(p_time: float) -> void:
 	if free_camera:
 		_update_free_camera()
+	elif world_mode:
+		_animate_world_camera()
 	else:
 		# The camera path depends only on time, so every run sees the same views.
 		var angle := p_time * 0.25
@@ -863,6 +1002,9 @@ func _update_free_camera() -> void:
 	orbit_pitch = clampf(orbit_pitch, -1.5, 1.5)
 	# Keep the camera above the ground.
 	var lowest := 0.15
+	if world_mode:
+		lowest = world_node.height_at_global(camera.position) + 0.6
+		orbit_target.y = maxf(orbit_target.y, world_node.height_at_global(orbit_target) + 0.3)
 	if orbit_target.y - sin(orbit_pitch) * orbit_distance < lowest:
 		orbit_pitch = asin(clampf((orbit_target.y - lowest) / orbit_distance, -1.0, 1.0))
 	var direction := Basis(Vector3.UP, orbit_yaw) * Basis(Vector3.RIGHT, orbit_pitch) * Vector3(0, 0, 1)
@@ -995,6 +1137,14 @@ func _fill_settings() -> void:
 		_settings_slider("Яркость солнца", "Сила солнечного света в полдень (к закату слабеет сама).", 0.0, 3.0, 0.05,
 				func(): return atmosphere_node.sun_energy, func(v): atmosphere_node.sun_energy = v)
 
+	if world_mode:
+		_settings_section("Мир (W-1)")
+		_settings_slider("Дальность прорисовки", "Дальше этого мира нет (за ним небо и дымка).", 1000.0, 8000.0, 100.0,
+				func(): return world_node.view_distance, func(v): world_node.view_distance = v, func(v): return "%.1f км" % (v / 1000.0))
+		_settings_slider("Детализация", "Во сколько размеров узла от камеры он делится на 4 более подробных. Больше — подробнее вдали, больше узлов и памяти.", 1.2, 3.0, 0.05,
+				func(): return world_node.split_factor, func(v): world_node.split_factor = v)
+		_settings_slider("Потоки генерации", "Сколько узлов мира строится одновременно в фоне.", 1.0, 6.0, 1.0,
+				func(): return world_node.max_tasks, func(v): world_node.max_tasks = int(v), func(v): return "%d" % v)
 	_settings_section("Свет и тени")
 	_settings_toggle("Тени солнца", "Каскадные тени (4 каскада). Одна из главных нагрузок; на закате тени длиннее и дороже.",
 			func(): return sun.shadow_enabled, func(v): sun.shadow_enabled = v)
@@ -1084,8 +1234,9 @@ func _fill_settings() -> void:
 			func(v): vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][v])
 
 	_settings_section("Сцена и отладка")
-	_settings_toggle("4000 объектов", "Фигуры вокруг: нагрузка на отсечение, вызовы и тени.",
-			func(): return objects_root.visible, func(v): objects_root.visible = v)
+	if objects_root:
+		_settings_toggle("4000 объектов", "Фигуры вокруг: нагрузка на отсечение, вызовы и тени.",
+				func(): return objects_root.visible, func(v): objects_root.visible = v)
 	if RenderingServer.get_current_rendering_method() == "hikari":
 		_settings_choice("Вид буферов", "Что видят эффекты: глубина, нормали, шероховатость, Hi-Z, скорость, AO.", FX_DEBUG_VIEWS,
 				func(): return int(ProjectSettings.get_setting("rendering/hikari/effects/debug_view")), _set_debug_view)

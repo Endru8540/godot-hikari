@@ -49,6 +49,12 @@ extends Node
 	set(value):
 		grade = value
 		apply()
+## How far the haze lets you see at haze 1 (metres; there it is nearly opaque). About 1 km suits a small scene;
+## an open world wants a few kilometres, so the horizon softens instead of greying out the land.
+@export var haze_distance := 1000.0:
+	set(value):
+		haze_distance = value
+		apply()
 
 # Same atmosphere as hikari_sky.gdshader (sea level): extinction per meter of air, and scale heights.
 const RAYLEIGH_BETA := Vector3(5.802e-6, 13.558e-6, 33.1e-6)
@@ -130,7 +136,7 @@ func apply() -> void:
 		env.fog_sun_scatter = 0.25 * above
 		# A little morning mist around sunrise.
 		var mist := exp(-pow((time_of_day - 6.5) / 1.5, 2.0))
-		env.fog_density = 0.004 * haze * (1.0 + 1.0 * mist)
+		env.fog_density = 4.0 / maxf(haze_distance, 1.0) * haze * (1.0 + 1.0 * mist)
 		env.fog_height_density = 0.08
 		# The sky itself is only lightly fogged (it would turn into a white glare around the sun).
 		env.fog_sky_affect = 0.12
