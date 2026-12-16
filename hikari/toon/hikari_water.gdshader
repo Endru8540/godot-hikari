@@ -67,6 +67,7 @@ uniform int ssr_steps : hint_range(0, 64) = 24;
 uniform int ssr_refine_steps : hint_range(0, 10) = 6;
 uniform float ssr_max_distance = 60.0;
 uniform float reflection_distortion : hint_range(0.0, 0.3) = 0.12;
+uniform float ssr_min_fresnel : hint_range(0.0, 0.2) = 0.03; // Below this the traced reflection is invisible: skipped.
 uniform float sky_reflection_waves : hint_range(0.0, 1.0) = 0.8; // How much the waves bend the sky reflection.
 uniform bool fine_detail = true; // Second wave scale, colored caustic fringe, glitter stars (off on low-end).
 uniform int debug_view = 0; // 1: reflection hits, 2: glitter facets, 3: water depth, 4: caustics, 5: foam.
@@ -231,20 +232,20 @@ void fragment() {
 	// Caustics, from the same animation (two placements so the tile never shows), on flat lit bottoms.
 	vec3 ground_normal = normalize(cross(dFdy(ground_world), dFdx(ground_world)));
 	float ground_flat = smoothstep(0.55, 0.9, abs(ground_normal.y));
-	vec2 cp = bottom_world.xz / (ANIM_TILE * caustic_scale);
-	vec3 caustic;
-	if (fine_detail) {
-		// Slight dispersion: the colors focus at slightly different places.
-		vec2 shift = vec2(0.0035, 0.0);
-		caustic = vec3(anim_caustic(cp + shift, t), anim_caustic(cp, t), anim_caustic(cp - shift, t));
-	} else {
-		caustic = vec3(anim_caustic(cp, t));
-	}
-	if (fine_detail) {
-		caustic = caustic * 0.8 + vec3(anim_caustic(rotate(cp, 1.3) * 1.43 + 0.5, t * 1.2 + 3.1)) * 0.45;
-	}
 	float under_luma = dot(under, vec3(0.2126, 0.7152, 0.0722));
 	float caustic_amount = caustic_strength * smoothstep(0.02, 0.25, water_depth) * exp(-water_depth * 0.5) * smoothstep(0.05, 0.3, under_luma) * ground_flat * (1.0 - smoothstep(30.0, 70.0, dist));
+	vec3 caustic = vec3(0.0);
+	if (caustic_amount > 0.002) { // Deep, shadowed or far bottoms skip the texture reads.
+		vec2 cp = bottom_world.xz / (ANIM_TILE * caustic_scale);
+		if (fine_detail) {
+			// Slight dispersion: the colors focus at slightly different places.
+			vec2 shift = vec2(0.0035, 0.0);
+			caustic = vec3(anim_caustic(cp + shift, t), anim_caustic(cp, t), anim_caustic(cp - shift, t));
+			caustic = caustic * 0.8 + vec3(anim_caustic(rotate(cp, 1.3) * 1.43 + 0.5, t * 1.2 + 3.1)) * 0.45;
+		} else {
+			caustic = vec3(anim_caustic(cp, t));
+		}
+	}
 	under *= 1.0 + caustic * caustic_amount;
 
 	// Foam: crisp contact line plus thin lines running toward the shore, broken into pieces. Widths follow the
@@ -276,7 +277,7 @@ void fragment() {
 	vec3 ray = reflect(normalize(VERTEX), up_view);
 	float hit = 0.0;
 	vec3 reflected = vec3(0.0);
-	if (ssr_steps > 0) {
+	if (ssr_steps > 0 && fresnel > ssr_min_fresnel) {
 		// The ray is a straight line in clip space too: clip(d) = c0 + d * cd, so no matrix per step.
 		vec4 c0 = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 		vec4 cd = PROJECTION_MATRIX * vec4(ray, 0.0);
@@ -323,7 +324,8 @@ void fragment() {
 				vec2 ruv = clamp(huv + normal_view.xz * vec2(1.0, -1.0) * reflection_distortion / (1.0 + dist * 0.015), vec2(0.0), vec2(1.0));
 				if (view_z(ruv, texture(depth_tex, ruv).r, INV_PROJECTION_MATRIX) < VERTEX.z) {
 					vec2 edge2 = min(huv, 1.0 - huv);
-					hit = smoothstep(0.0, 0.06, min(edge2.x, edge2.y)) * (1.0 - smoothstep(0.7, 1.0, b / ssr_max_distance));
+					// Fades in above ssr_min_fresnel, so the skipped zone has no visible border.
+					hit = smoothstep(0.0, 0.06, min(edge2.x, edge2.y)) * (1.0 - smoothstep(0.7, 1.0, b / ssr_max_distance)) * smoothstep(ssr_min_fresnel, ssr_min_fresnel * 1.8, fresnel);
 					reflected = textureLod(screen_tex, ruv, 0.0).rgb;
 				}
 				break;

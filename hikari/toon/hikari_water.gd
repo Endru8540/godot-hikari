@@ -71,11 +71,14 @@ func _update_quality() -> void:
 			material.set_shader_parameter("ssr_steps", 9)
 			material.set_shader_parameter("ssr_refine_steps", 4)
 			material.set_shader_parameter("fine_detail", false)
+			material.set_shader_parameter("ssr_min_fresnel", 0.045)
 		Quality.MEDIUM:
 			material.set_shader_parameter("ssr_steps", 18)
 			material.set_shader_parameter("ssr_refine_steps", 6)
 			material.set_shader_parameter("fine_detail", true)
+			material.set_shader_parameter("ssr_min_fresnel", 0.035)
 		_:
 			material.set_shader_parameter("ssr_steps", 28)
 			material.set_shader_parameter("ssr_refine_steps", 7)
+			material.set_shader_parameter("ssr_min_fresnel", 0.025)
 			material.set_shader_parameter("fine_detail", true)

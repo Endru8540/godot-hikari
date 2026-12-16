@@ -354,6 +354,7 @@ private:
 		RID lightmap_capture_buffer;
 
 		bool used_screen_texture = false;
+		bool used_screen_texture_mipmaps = false; // Hikari: generate the screen texture mipmaps only when read.
 		bool used_depth_texture = false;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
