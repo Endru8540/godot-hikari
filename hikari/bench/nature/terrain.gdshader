@@ -12,7 +12,7 @@ render_mode cull_disabled, specular_disabled;
 global uniform vec3 hikari_world_origin;
 
 group_uniforms grass_layer;
-uniform sampler2D grass_strokes : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
+uniform sampler2D grass_strokes : filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform float strokes_tiling = 0.33;
 uniform float strokes_contrast = 0.9;
 uniform float grass_brightness = 0.92;
@@ -27,7 +27,7 @@ uniform float edge_noise = 0.45;
 uniform float edge_softness = 0.12;
 
 group_uniforms sand_layer;
-uniform sampler2D sand_albedo : source_color, filter_linear_mipmap, repeat_enable, hint_default_white;
+uniform sampler2D sand_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform float sand_tiling = 0.25;
 uniform float sand_normal_strength = 0.6;
 
@@ -64,6 +64,15 @@ varying vec3 v_world;
 varying vec4 v_weights;
 varying float v_cloud;
 varying vec3 v_base;
+varying float v_tile; // Which of two placements of each texture shows here (anti-tiling), from a slow noise.
+varying float v_sand; // Sand share, for the sparkle in light().
+
+group_uniforms sand_sparkle;
+uniform float sparkle_strength : hint_range(0.0, 20.0) = 5.0;
+uniform float sparkle_density : hint_range(0.0, 1.0) = 0.06; // Share of sand grains that can catch the sun.
+uniform float sparkle_grain = 45.0; // Grains per metre.
+uniform float sparkle_distance = 25.0;
+group_uniforms;
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -73,6 +82,57 @@ void vertex() {
 	vec2 axz = v_world.xz + hikari_world_origin.xz;
 	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
 		textureLod(noise_map, axz / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r) * cloud_shadow_strength;
+	v_tile = smoothstep(0.4, 0.6, textureLod(noise_map, axz / 19.0, 0.0).a);
+}
+
+// Anti-tiling: the same texture in a second placement (rotated by 37 degrees, 0.71x the size, shifted), shown in
+// patches by v_tile. Repeats no longer line up, near or far. Only where the patch mask is between the two does it read
+// twice.
+const mat2 TILE_ROT = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+vec2 tile_uv2(vec2 uv) {
+	return TILE_ROT * uv * 0.71 + vec2(0.37, 0.21);
+}
+
+// (Godot wants one sampler setup per function argument: colour textures and grey data textures get one each.)
+vec4 tex_tiled(sampler2D t, vec2 uv, float k) {
+	if (k < 0.01) {
+		return texture(t, uv);
+	}
+	if (k > 0.99) {
+		return texture(t, tile_uv2(uv));
+	}
+	return mix(texture(t, uv), texture(t, tile_uv2(uv)), k);
+}
+
+float grey_tiled(sampler2D t, vec2 uv, float k) {
+	if (k < 0.01) {
+		return texture(t, uv).r;
+	}
+	if (k > 0.99) {
+		return texture(t, tile_uv2(uv)).r;
+	}
+	return mix(texture(t, uv).r, texture(t, tile_uv2(uv)).r, k);
+}
+
+// A normal map sampled the same way; the second placement's vector is turned back by the rotation.
+vec2 normal_tiled(sampler2D t, vec2 uv, float k, bool ba) {
+	vec2 n1 = vec2(0.0);
+	vec2 n2 = vec2(0.0);
+	if (k < 0.99) {
+		vec4 s1 = texture(t, uv);
+		n1 = (ba ? s1.ba : s1.rg) * 2.0 - 1.0;
+	}
+	if (k > 0.01) {
+		vec4 s2 = texture(t, tile_uv2(uv));
+		n2 = transpose(TILE_ROT) * ((ba ? s2.ba : s2.rg) * 2.0 - 1.0);
+	}
+	return mix(n1, n2, k);
+}
+
+vec3 sparkle_hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	q += dot(q, q.yxz + 33.33);
+	return fract((q.xxy + q.yzz) * q.zyx);
 }
 
 float blend_edge(float w, float n, float h) {
@@ -87,6 +147,7 @@ void fragment() {
 	float detail = 1.0 - smoothstep(detail_distance * 0.6, detail_distance, dist);
 	// Edge noise for the layer borders: only where there is a layer besides grass (most of the ground has none).
 	vec4 nz = vec4(0.5);
+	v_sand = 0.0;
 	if (max(max(v_weights.r, v_weights.g), max(v_weights.b, v_weights.a)) > 0.02) {
 		nz = texture(noise_map, a.xz / 24.0);
 	}
@@ -96,29 +157,30 @@ void fragment() {
 	vec3 col = base * grass_brightness;
 	if (detail > 0.0) {
 		// Painted grass strokes up close.
-		float strokes = texture(grass_strokes, a.xz * strokes_tiling).r;
+		float strokes = grey_tiled(grass_strokes, a.xz * strokes_tiling, v_tile);
 		col *= 1.0 + (strokes - 0.45) * 0.9 * strokes_contrast * detail;
 	}
 	vec3 n_pert = vec3(0.0);
 
 	// Earth: paths and forest floor, ragged edge through slightly worn grass.
 	if (v_weights.r > 0.02) {
-		vec3 da = texture(dirt_albedo, a.xz * dirt_tiling).rgb * dirt_tint;
+		vec3 da = tex_tiled(dirt_albedo, a.xz * dirt_tiling, v_tile).rgb * dirt_tint;
 		float wd = blend_edge(v_weights.r, nz.a, da.r);
 		col = mix(col, mix(base * 0.95, da, 0.45), smoothstep(0.0, 0.5, wd) * 0.5);
 		col = mix(col, da, wd);
 		if (detail > 0.0) {
-			vec2 nn = texture(ground_normal, a.xz * dirt_tiling).rg * 2.0 - 1.0;
+			vec2 nn = normal_tiled(ground_normal, a.xz * dirt_tiling, v_tile, false);
 			n_pert += vec3(nn.x, 0.0, nn.y) * dirt_normal_strength * wd * detail;
 		}
 	}
 	// Sand.
 	if (v_weights.b > 0.02) {
-		vec3 sa = texture(sand_albedo, a.xz * sand_tiling).rgb;
+		vec3 sa = tex_tiled(sand_albedo, a.xz * sand_tiling, v_tile).rgb;
 		float ws = blend_edge(v_weights.b, nz.g, sa.r);
+		v_sand = ws * (1.0 - smoothstep(sparkle_distance * 0.6, sparkle_distance, dist));
 		col = mix(col, sa, ws);
 		if (detail > 0.0) {
-			vec2 nn = texture(ground_normal, a.xz * sand_tiling).ba * 2.0 - 1.0;
+			vec2 nn = normal_tiled(ground_normal, a.xz * sand_tiling, v_tile, true);
 			n_pert += vec3(nn.x, 0.0, nn.y) * sand_normal_strength * ws * detail;
 		}
 	}
@@ -130,7 +192,7 @@ void fragment() {
 		float side_w = pow(side_x ? abs(wn.x) : abs(wn.z), 4.0);
 		float top_w = pow(abs(wn.y), 4.0);
 		float sum_w = side_w + top_w + 1e-4;
-		float s = (texture(stone_albedo, side_uv).r * side_w + texture(stone_albedo, tp.xz).r * top_w) / sum_w;
+		float s = (texture(stone_albedo, side_uv).r * side_w + grey_tiled(stone_albedo, tp.xz, v_tile) * top_w) / sum_w;
 		vec3 rc = mix(rock_dark, rock_color, smoothstep(0.35, 0.75, s));
 		float wr = blend_edge(v_weights.g, nz.b, s);
 		col = mix(col, rc, wr);
@@ -155,4 +217,14 @@ void light() {
 	float lit = smoothstep(0.0, terminator_softness, wrapped) * ATTENUATION * v_cloud;
 	vec3 tint = mix(shadow_tint, light_tint, lit);
 	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(0.35, 1.0, lit);
+	if (v_sand > 0.01) {
+		// Sand glints: a few grains, each a tiny mirror tilted its own way, flash when they reflect the sun to the eye.
+		vec2 cell = floor((v_world.xz + hikari_world_origin.xz) * sparkle_grain);
+		vec3 h = sparkle_hash(cell);
+		if (h.z < sparkle_density) {
+			vec3 grain_n = normalize((VIEW_MATRIX * vec4(h.x - 0.5, 1.0, h.y - 0.5, 0.0)).xyz);
+			float flash = pow(max(dot(reflect(-LIGHT, grain_n), VIEW), 0.0), 80.0);
+			DIFFUSE_LIGHT += LIGHT_COLOR * flash * sparkle_strength * v_sand * ATTENUATION;
+		}
+	}
 }

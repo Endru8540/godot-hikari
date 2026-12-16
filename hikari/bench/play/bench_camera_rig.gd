@@ -21,6 +21,8 @@ const FOV_SPRINT_KICK := 7.0
 var target: BenchPlayer
 var world: HikariWorld
 var camera: Camera3D
+## Distance behind the player (metres); a setting.
+var distance := DISTANCE
 var yaw := 0.0
 var pitch := -12.0
 var yaw_target := 0.0
@@ -66,7 +68,7 @@ func snap() -> void:
 		yaw_target = rad_to_deg(target._facing) # The avatar faces -Z; the camera sits on its +Z side, behind it.
 	yaw = yaw_target
 	pitch = pitch_target
-	_dist = DISTANCE
+	_dist = distance
 
 
 func _on_origin_shifted(p_offset: Vector3) -> void:
@@ -111,8 +113,8 @@ func _process(delta: float) -> void:
 	var basis := Basis.from_euler(Vector3(deg_to_rad(pitch), deg_to_rad(yaw), 0.0))
 	global_position = _pivot
 	_spring.global_transform = Transform3D(basis, _pivot)
-	_spring.spring_length = DISTANCE
-	var want := clampf(_spring.get_hit_length(), MIN_DISTANCE, DISTANCE)
+	_spring.spring_length = distance
+	var want := clampf(_spring.get_hit_length(), MIN_DISTANCE, distance)
 	_dist = want if want < _dist else move_toward(_dist, want, COLLISION_RETURN_SPEED * delta)
 	var cam_pos := _pivot + basis * Vector3(0, 0, _dist) - Vector3(0, _dip, 0)
 	if world:

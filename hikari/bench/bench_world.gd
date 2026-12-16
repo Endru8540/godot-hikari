@@ -11,6 +11,7 @@ const LEAF_CELLS := 32 # Full-detail terrain: 64 m / 32 = 2 m cells.
 const NODE_CELLS := 16 # Simplified terrain of bigger nodes.
 const TREE_CANDIDATES := 44
 const SNOW_HEIGHT := 150.0
+const WATER_LEVEL := 4.0 # Lakes fill the low ground (BenchWater); clean sand on their shores.
 
 var nature: BenchNature
 var _continent := FastNoiseLite.new()
@@ -75,9 +76,12 @@ func forest_at(x: float, z: float, h: float) -> float:
 
 
 ## Footpath at a point (0..1): winding earth paths across the meadows, fading out on steep and high ground.
-func path_at(x: float, z: float, h: float) -> float:
+## p_cell: spacing of the samples (metres); coarse terrain widens the path so it stays continuous, and fainter.
+func path_at(x: float, z: float, h: float, p_cell := 2.0) -> float:
 	var n := absf(_paths.get_noise_2d(x, z) + _detail.get_noise_2d(x * 4.0, z * 4.0) * 0.012)
-	return (1.0 - smoothstep(0.012, 0.024, n)) * (1.0 - smoothstep(SNOW_HEIGHT - 50.0, SNOW_HEIGHT - 20.0, h))
+	var widen := maxf(p_cell - 2.0, 0.0) * 0.0011
+	var faint := clampf(6.0 / p_cell, 0.3, 1.0)
+	return (1.0 - smoothstep(0.012 + widen, 0.024 + widen, n)) * faint * (1.0 - smoothstep(SNOW_HEIGHT - 50.0, SNOW_HEIGHT - 20.0, h))
 
 
 ## Normal of the ground at a point (from heights one metre apart).
@@ -96,12 +100,14 @@ func grass_color(x: float, z: float, h: float) -> Color:
 
 
 ## Ground layers (earth, rock, sand, snow) at a point with ground normal p_n.
-func ground_weights(x: float, z: float, h: float, p_n: Vector3) -> Color:
+func ground_weights(x: float, z: float, h: float, p_n: Vector3, p_cell := 2.0) -> Color:
 	# Earth: footpaths, and a little on the forest floor (still mostly grass, as in the references).
 	var patches := smoothstep(0.55, 0.8, _grove.get_noise_2d(x * 3.1 + 500.0, z * 3.1)) * forest_at(x, z, h)
-	var earth := maxf(path_at(x, z, h), forest_at(x, z, h) * 0.3 + patches * 0.6)
+	var earth := maxf(path_at(x, z, h, p_cell), forest_at(x, z, h) * 0.3 + patches * 0.6) * smoothstep(WATER_LEVEL + 0.5, WATER_LEVEL + 2.0, h)
 	var rock := smoothstep(0.82, 0.66, p_n.y)
-	var sand := 0.0 # No sand (the user's call); the layer stays in the shader for shores later.
+	# Clean sand on gentle shores and lake beds (not on steep banks, which stay grass or rock).
+	var sand := smoothstep(WATER_LEVEL + 1.7, WATER_LEVEL + 0.5, h) * smoothstep(0.8, 0.92, p_n.y)
+	sand = maxf(sand, smoothstep(WATER_LEVEL - 0.2, WATER_LEVEL - 1.5, h))
 	var snow := smoothstep(SNOW_HEIGHT - 10.0, SNOW_HEIGHT + 15.0, h)
 	return Color(clampf(earth, 0.0, 1.0), rock, sand, snow)
 
@@ -109,7 +115,7 @@ func ground_weights(x: float, z: float, h: float, p_n: Vector3) -> Color:
 ## Where grass grows (0..1): not on rock, sand, snow or bare earth.
 func grass_density(x: float, z: float, h: float, p_n: Vector3) -> float:
 	var w := ground_weights(x, z, h, p_n)
-	return clampf(1.0 - maxf(maxf(w.r * 1.3, w.g * 1.8), maxf(w.b * 1.8, w.a * 2.0)), 0.0, 1.0)
+	return clampf(1.0 - maxf(maxf(w.r * 1.3, w.g * 1.8), maxf(w.b * 1.8, w.a * 2.0)), 0.0, 1.0) * smoothstep(WATER_LEVEL + 0.3, WATER_LEVEL + 0.9, h)
 
 
 ## Where flowers grow among the grass (0..1): in drifts across the meadows, fewer in forests.
@@ -150,7 +156,7 @@ func _terrain_arrays(ox: float, oz: float, size: float, cells: int) -> Dictionar
 			vertices[k] = Vector3(i * cell, h, j * cell)
 			normals[k] = normal
 			colors[k] = grass_color(x, z, h)
-			var g := ground_weights(x, z, h, normal)
+			var g := ground_weights(x, z, h, normal, cell)
 			weights[k * 4] = int(g.r * 255.0)
 			weights[k * 4 + 1] = int(g.g * 255.0)
 			weights[k * 4 + 2] = int(g.b * 255.0)
@@ -217,7 +223,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		var scale := rng.randf_range(0.8, 1.3)
 		var random := rng.randf()
 		var h := height_at(x, z)
-		if keep_roll < forest_at(x, z, h) * 0.9 + 0.015 and h < SNOW_HEIGHT - 10.0 and h > 3.0:
+		if keep_roll < forest_at(x, z, h) * 0.9 + 0.015 and h < SNOW_HEIGHT - 10.0 and h > WATER_LEVEL + 2.5:
 			var slope := absf(height_at(x + 1.0, z) - h) + absf(height_at(x, z + 1.0) - h)
 			if slope < 0.75 and path_at(x, z, h) < 0.1:
 				var kind := "broadleaf"
@@ -242,7 +248,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		var h := height_at(x, z)
 		var f := forest_at(x, z, h)
 		# Bushes along forest edges, a few on open meadows.
-		if roll < 0.06 + f * (1.0 - f) * 1.8 and h < SNOW_HEIGHT - 20.0 and h > 3.0 and path_at(x, z, h) < 0.1:
+		if roll < 0.06 + f * (1.0 - f) * 1.8 and h < SNOW_HEIGHT - 20.0 and h > WATER_LEVEL + 2.0 and path_at(x, z, h) < 0.1:
 			result.bush.push_back([Vector3(x, h - 0.05, z), yaw, scale, random])
 	rng.seed = seed_base + 3
 	for t in 10:

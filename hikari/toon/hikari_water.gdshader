@@ -36,6 +36,9 @@ uniform float wave_strength : hint_range(0.0, 1.0) = 0.32; // Slope of the steep
 uniform float wave_scale : hint_range(0.2, 5.0) = 1.0; // Wavelength multiplier.
 uniform float wave_speed : hint_range(0.0, 2.0) = 0.58; // 1 = physical speed for these wavelengths.
 uniform vec2 flow = vec2(0.0); // Drift in m/s, for rivers only; lakes and ponds keep 0.
+// Added to the world position of the patterns (waves, glitter, caustics): with a floating origin (HikariWorld), the
+// absolute position of the scene origin, so the water does not jump when the origin moves. 0 elsewhere.
+uniform vec2 pattern_offset = vec2(0.0);
 
 group_uniforms color;
 uniform vec3 absorption = vec3(0.42, 0.075, 0.055); // Per meter of path; red goes first: turquoise shallows.
@@ -152,7 +155,7 @@ void glitter_level(vec2 p, float cell, float seed, vec2 slope, float time, bool 
 void fragment() {
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float t = TIME * wave_speed;
-	vec2 p = world.xz - flow * TIME;
+	vec2 p = world.xz + pattern_offset - flow * TIME;
 	float dist = length(VERTEX);
 
 	// Waves.
@@ -236,7 +239,7 @@ void fragment() {
 	float caustic_amount = caustic_strength * smoothstep(0.02, 0.25, water_depth) * exp(-water_depth * 0.5) * smoothstep(0.05, 0.3, under_luma) * ground_flat * (1.0 - smoothstep(30.0, 70.0, dist));
 	vec3 caustic = vec3(0.0);
 	if (caustic_amount > 0.002) { // Deep, shadowed or far bottoms skip the texture reads.
-		vec2 cp = bottom_world.xz / (ANIM_TILE * caustic_scale);
+		vec2 cp = (bottom_world.xz + pattern_offset) / (ANIM_TILE * caustic_scale);
 		if (fine_detail) {
 			// Slight dispersion: the colors focus at slightly different places.
 			vec2 shift = vec2(0.0035, 0.0);

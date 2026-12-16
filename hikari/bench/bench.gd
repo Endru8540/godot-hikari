@@ -106,6 +106,10 @@ var play_button: Button
 var play_exit_button: Button
 var bot_jump_tick := 0
 var terrain_shader: Shader # The textured terrain shader, while a breakdown stage shows plain ground.
+var play_settings_button: Button
+var screen_scale := 1.0 # Share of the screen resolution everything (3D, post processing, interface) is drawn at.
+var quality_preset := 2
+const QUALITY_PRESETS := ["Низкое", "Среднее", "Высокое", "Максимум"]
 var animate_face := true
 var animate_bones := true
 var warmup_sec := WARMUP_SEC
@@ -276,6 +280,12 @@ func _build_streamed_world() -> void:
 	world_node.focus = camera
 	world_node.origin_shifted.connect(func(offset: Vector3): orbit_target -= offset)
 	add_child(world_node)
+	var lakes := BenchWater.new()
+	lakes.name = "Lakes"
+	lakes.world = world_node
+	lakes.level = BenchWorld.WATER_LEVEL
+	add_child(lakes)
+	water_node = lakes # The water settings work on it.
 	grass_node = BenchGrass.new()
 	grass_node.world = world_node
 	grass_node.source = world_source
@@ -351,6 +361,83 @@ func _drive_bot() -> void:
 		BenchInput.release_jump()
 
 
+# The game's own settings (world mode): quality, screen, controls.
+func _fill_game_settings() -> void:
+	_settings_section("Игра: качество и экран")
+	_settings_choice("Пресет качества", "Набор настроек ниже разом. Низкое — для слабых телефонов, Максимум — для ПК.", QUALITY_PRESETS,
+			func(): return quality_preset, _choose_quality_preset)
+	_settings_choice("Разрешение экрана", "В каком разрешении рисуется весь кадр: 3D, постобработка и интерфейс (на телефоне 85% почти не заметно, а постобработка дешевле на треть).", ["100%", "90%", "85%", "75%"],
+			func(): return [1.0, 0.9, 0.85, 0.75].find(screen_scale), func(v): _set_screen_scale([1.0, 0.9, 0.85, 0.75][v]))
+	_settings_choice("Ограничение FPS", "Ровные 30 бережнее к батарее и нагреву; 60 — плавнее, если телефон тянет.", ["30", "40", "60", "Без ограничения"],
+			func(): return [30, 40, 60, 0].find(Engine.max_fps) if [30, 40, 60, 0].has(Engine.max_fps) else 3,
+			func(v): Engine.max_fps = [30, 40, 60, 0][v])
+	_settings_toggle("Плавные кадры (V-Sync)", "Кадры в такт экрану (на Android — Swappy: ровные 30/40/60/120). Без него FPS выше, но кадры неровные и движение дёргается.",
+			func(): return DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED,
+			func(v): DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if v else (DisplayServer.VSYNC_MAILBOX if OS.get_name() == "Android" else DisplayServer.VSYNC_DISABLED)))
+	_settings_toggle("Показывать FPS", "Строка с FPS, временем GPU и состоянием мира вверху экрана.",
+			func(): return live_label.modulate.a > 0.5, func(v): live_label.modulate.a = 1.0 if v else 0.0)
+	_settings_section("Управление")
+	_settings_slider("Чувствительность камеры", "Скорость поворота камеры пальцем и мышью.", 0.3, 2.5, 0.05,
+			func(): return BenchInput.sensitivity, func(v): BenchInput.sensitivity = v, func(v): return "%.2f" % v)
+	_settings_toggle("Инверсия по вертикали", "Палец вверх — камера вниз.",
+			func(): return BenchInput.invert_y, func(v): BenchInput.invert_y = v)
+	_settings_slider("Расстояние камеры", "Как далеко камера за персонажем.", 2.5, 7.0, 0.1,
+			func(): return player_rig.distance, func(v): player_rig.distance = v, func(v): return "%.1f м" % v)
+	_settings_toggle("Вибрация", "Отклик кнопок прыжка и бега.",
+			func(): return BenchInput.vibration, func(v): BenchInput.vibration = v)
+
+
+# Quality presets of the world (settings): resolution, shadows, grass, view distance, effects.
+func _apply_quality_preset(p_preset: int) -> void:
+	quality_preset = p_preset
+	var vp := get_viewport()
+	#                  screen  3D    shadows grass  radius view   detail glow  rays
+	var table := [
+		[0.75, 0.75, 60.0, 0.5, 0, 2500.0, 1.4, false, false],
+		[0.85, 0.75, 90.0, 0.75, 0, 3500.0, 1.5, true, false],
+		[1.0, 0.67, 120.0, 1.0, 0, 4000.0, 1.6, true, true],
+		[1.0, 1.0, 160.0, 1.0, 2, 6000.0, 2.0, true, true],
+	]
+	var row: Array = table[p_preset]
+	_set_screen_scale(row[0])
+	vp.scaling_3d_scale = row[1]
+	sun.directional_shadow_max_distance = row[2]
+	grass_node.configure([2, 2, 3][row[4]], [3, 4, 5][row[4]], row[3])
+	world_node.view_distance = row[5]
+	camera.far = row[5] + 1000.0
+	world_node.split_factor = row[6]
+	env.glow_enabled = row[7]
+	ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", row[8])
+	_update_resolution_button()
+
+
+func _choose_quality_preset(p_preset: int) -> void:
+	_apply_quality_preset(p_preset)
+	_fill_settings() # The other settings show the preset's values.
+
+
+# Draws the whole frame (3D, post processing, interface) at a share of the screen resolution, stretched to the screen
+# at the end: the tonemap and TAA work per pixel at the output size, so this is where they get cheaper.
+func _set_screen_scale(p_scale: float) -> void:
+	screen_scale = p_scale
+	var window := get_window()
+	if p_scale >= 0.999:
+		window.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	else:
+		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+		window.content_scale_size = Vector2i(Vector2(window.size) * p_scale)
+	# The settings panel was laid out for the old size.
+	if settings_panel:
+		var was_visible := settings_panel.visible
+		settings_panel.queue_free()
+		settings_panel = null
+		if was_visible:
+			_build_settings_panel()
+			settings_panel.visible = true
+			_fill_settings()
+
+
 # Breakdown stages: everything back on before switching off the next thing.
 func _diag_reset() -> void:
 	grass_node.visible = grass_node.density > 0.0
@@ -390,11 +477,15 @@ func _toggle_play() -> void:
 		results_panel.visible = false
 		buttons.visible = false
 		play_exit_button.visible = true
+		play_settings_button.visible = true
 	else:
 		orbit_target = player.global_position + Vector3(0, 1.0, 0)
 		_set_player_active(false)
 		buttons.visible = true
 		play_exit_button.visible = false
+		play_settings_button.visible = false
+		if settings_panel and settings_panel.visible:
+			_toggle_settings()
 		_toggle_free_camera()
 
 
@@ -1020,6 +1111,15 @@ func _finish() -> void:
 		play_exit_button.visible = false
 		play_exit_button.pressed.connect(_toggle_play)
 		buttons.get_parent().add_child(play_exit_button)
+		play_settings_button = Button.new()
+		play_settings_button.text = "Настройки"
+		play_settings_button.custom_minimum_size = Vector2(160, 56)
+		play_settings_button.add_theme_font_size_override("font_size", 20)
+		play_settings_button.focus_mode = Control.FOCUS_NONE
+		play_settings_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+		play_settings_button.visible = false
+		play_settings_button.pressed.connect(_toggle_settings)
+		buttons.get_parent().add_child(play_settings_button)
 
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
 	var path := "user://hikari_bench_%s_%s.json" % [info["rendering_method"], stamp]
@@ -1291,6 +1391,10 @@ func _toggle_settings() -> void:
 		results_panel.visible = false
 		results_button.text = "Результаты"
 	settings_button.text = "Скрыть настройки" if settings_panel.visible else "Настройки"
+	if play_settings_button:
+		play_settings_button.text = "Закрыть" if settings_panel.visible else "Настройки"
+	# While the settings are open, touches go to them, not to the joystick and the camera.
+	BenchInput.enabled = not settings_panel.visible
 
 
 func _build_settings_panel() -> void:
@@ -1302,8 +1406,8 @@ func _build_settings_panel() -> void:
 	style.set_content_margin_all(14)
 	settings_panel.add_theme_stylebox_override("panel", style)
 	var width := minf(660.0, screen.x * 0.42)
-	settings_panel.position = Vector2(screen.x - width - 12.0, 12.0)
-	settings_panel.size = Vector2(width, screen.y - 110.0)
+	settings_panel.position = Vector2(screen.x - width - 12.0, 80.0 if play_mode else 12.0)
+	settings_panel.size = Vector2(width, screen.y - (100.0 if play_mode else 110.0))
 	settings_panel.visible = false
 	(buttons.get_parent() as CanvasLayer).add_child(settings_panel)
 	var scroll := ScrollContainer.new()
@@ -1320,6 +1424,8 @@ func _fill_settings() -> void:
 	for child in settings_list.get_children():
 		child.queue_free()
 	var vp := get_viewport()
+	if world_mode:
+		_fill_game_settings()
 
 	if atmosphere_node:
 		_settings_section("Время и небо")
@@ -1341,9 +1447,6 @@ func _fill_settings() -> void:
 				func(): return world_node.split_factor, func(v): world_node.split_factor = v)
 		_settings_slider("Потоки генерации", "Сколько узлов мира строится одновременно в фоне.", 1.0, 6.0, 1.0,
 				func(): return world_node.max_tasks, func(v): world_node.max_tasks = int(v), func(v): return "%d" % v)
-		_settings_toggle("Плавные кадры (V-Sync)", "Кадры в такт экрану (на Android — Swappy: ровные 30/40/60/120). Без него FPS выше, но кадры неровные и движение дёргается.",
-				func(): return DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED,
-				func(v): DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if v else (DisplayServer.VSYNC_MAILBOX if OS.get_name() == "Android" else DisplayServer.VSYNC_DISABLED)))
 		_settings_section("Трава и цветы")
 		_settings_slider("Плотность травы", "Доля пучков травы и цветов (0 — без травы). Трава — одна из главных нагрузок на вершины.", 0.0, 1.0, 0.05,
 				func(): return grass_node.density, func(v): grass_node.configure(grass_node.radius_near, grass_node.radius_far, v), func(v): return "%d%%" % roundi(v * 100.0))

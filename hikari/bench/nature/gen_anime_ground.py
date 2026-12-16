@@ -257,39 +257,81 @@ def make_stone():
 # --- Grass strokes ---------------------------------------------------------------------------------------------
 
 def make_strokes():
-    g = np.full((N, N), 0.45, np.float32)
-    g += (periodic_noise(60, 31, 2) - 0.5) * 0.3
+    """Trodden grass, as the painted ground under the grass blades: blades lying in tufts that each lean their own
+    way, dark gaps between them, light tips, and a few clover leaves."""
+    g = np.full((N, N), 0.44, np.float32)
+    g += (periodic_noise(70, 31, 2) - 0.5) * 0.26
     s = surface_rgba()
     ctx = cairo.Context(s)
-    clumps = rng.uniform(0, N, (140, 2))
-    for i in range(2200):
-        # Blades grow in clumps, as painted grass reads in tufts rather than an even fur.
-        cx, cy = clumps[rng.integers(0, len(clumps))]
-        x, y = cx + rng.normal(0, 9), cy + rng.normal(0, 6)
-        big = i < 700
-        ln = rng.uniform(28, 50) if big else rng.uniform(12, 24)
-        w = ln * rng.uniform(0.14, 0.2)
-        ang = -math.pi / 2 + rng.normal(0.2, 0.35)  # Blades lean slightly one way.
-        v = rng.choice([0.22, 0.3, 0.62, 0.7, 0.78])
 
-        def blade(px, py, ln=ln, w=w, ang=ang, v=v, big=big):
-            ctx.save()
-            ctx.translate(px, py)
-            ctx.rotate(ang)
-            ctx.move_to(0, -w * 0.5)
-            ctx.curve_to(ln * 0.35, -w * 0.6, ln * 0.8, -w * 0.2, ln, 0)
-            ctx.curve_to(ln * 0.8, w * 0.2, ln * 0.35, w * 0.6, 0, w * 0.5)
-            ctx.close_path()
-            ctx.restore()
-            ctx.set_source_rgba(v, v, v, 0.38 if big else 0.5)
-            ctx.fill()
-        wrapped(blade, x, y, 30)
+    def blade(px, py, ln, w, ang, v, a):
+        ctx.save()
+        ctx.translate(px, py)
+        ctx.rotate(ang)
+        ctx.move_to(0, -w * 0.5)
+        ctx.curve_to(ln * 0.35, -w * 0.65, ln * 0.8, -w * 0.25, ln, 0)
+        ctx.curve_to(ln * 0.8, w * 0.25, ln * 0.35, w * 0.65, 0, w * 0.5)
+        ctx.close_path()
+        ctx.restore()
+        ctx.set_source_rgba(v, v, v, a)
+        ctx.fill()
+
+    clumps = [(rng.uniform(0, N), rng.uniform(0, N), rng.normal(-math.pi / 2, 0.9)) for _ in range(300)]
+    # Three layers: dark undergrowth, the blades, their light tips.
+    for layer, (count, lmin, lmax, values, alpha) in enumerate([
+            (1300, 22, 40, [0.2, 0.26], 0.55),
+            (2200, 18, 34, [0.36, 0.44, 0.52, 0.6], 0.62),
+            (1100, 9, 16, [0.68, 0.74, 0.8], 0.5)]):
+        for i in range(count):
+            cx, cy, cang = clumps[rng.integers(0, len(clumps))]
+            x, y = cx + rng.normal(0, 14), cy + rng.normal(0, 10)
+            ln = rng.uniform(lmin, lmax)
+            w = ln * rng.uniform(0.22, 0.32)
+            ang = cang + rng.normal(0, 0.28)
+            if layer == 2:
+                # Tips: at the far end of a blade of the tuft.
+                x += math.cos(ang) * lmax * 0.9
+                y += math.sin(ang) * lmax * 0.9
+            v = rng.choice(values)
+            wrapped(lambda px, py, ln=ln, w=w, ang=ang, v=v: blade(px, py, ln, w, ang, v, alpha), x, y, 60)
+    # Clover: three small round leaves, here and there.
+    for i in range(35):
+        x, y = rng.uniform(0, N, 2)
+        r = rng.uniform(2.5, 4.0)
+        rot = rng.uniform(0, math.tau)
+
+        def clover(px, py, r=r, rot=rot):
+            for k in range(3):
+                a = rot + k * math.tau / 3
+                ctx.arc(px + math.cos(a) * r, py + math.sin(a) * r, r, 0, math.tau)
+                ctx.set_source_rgba(0.66, 0.66, 0.66, 0.7)
+                ctx.fill()
+        wrapped(clover, x, y, 12)
     rgb, a = surface_to_rgba(s)
     g = g * (1 - a) + rgb[..., 0] * a
     pad = 8  # Seamless blur: blur a wrapped copy, keep the middle.
-    g = cv2.GaussianBlur(np.pad(g, pad, mode="wrap"), (0, 0), 0.6)[pad:-pad, pad:-pad]
+    g = cv2.GaussianBlur(np.pad(g, pad, mode="wrap"), (0, 0), 0.7)[pad:-pad, pad:-pad]
     g += 0.45 - g.mean()
     return np.clip(g, 0, 1)
+
+
+# --- Sand ------------------------------------------------------------------------------------------------------
+
+def make_sand():
+    """Clean beach sand: light and warm, soft wind ripples, a fine grain. The sparkle is in the shader."""
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    warp = periodic_noise(120, 41, 1)
+    # Ripples: periodic along y (8 across the tile), bent by the warp noise; their crests a touch lighter.
+    phase = (yy / N * 10.0 + (warp - 0.5) * 1.2 + (xx / N) * 1.0) * 2.0 * math.pi
+    ripple = np.sin(phase)
+    height = ripple * 0.5 + (periodic_noise(30, 42, 2) - 0.5) * 0.6
+    base, light, shade = srgb((236, 222, 192)), srgb((246, 236, 212)), srgb((222, 204, 170))
+    t = smoothstep(-0.4, 0.8, ripple) * 0.7 + (periodic_noise(90, 43, 2) - 0.5) * 0.6
+    col = shade[None, None] * (1 - np.clip(t + 0.5, 0, 1)[..., None]) + base[None, None] * np.clip(t + 0.5, 0, 1)[..., None]
+    col = col * (1 - smoothstep(0.7, 1.0, ripple)[..., None] * 0.5) + light[None, None] * smoothstep(0.7, 1.0, ripple)[..., None] * 0.5
+    grain = (rng.random((N, N)) - 0.5) * 0.035
+    col = np.clip(col + grain[..., None], 0, 1)
+    return col, height
 
 
 def save(path, arr):
@@ -307,15 +349,18 @@ def main():
     dirt, dirt_h = make_dirt()
     stone, stone_h = make_stone()
     strokes = make_strokes()
+    sand, sand_h = make_sand()
     save(f"{out}/dirt_albedo.png", np.concatenate([dirt, np.ones((N, N, 1))], -1))
+    save(f"{out}/sand_albedo.png", np.concatenate([sand, np.ones((N, N, 1))], -1))
     dn = normal_map(dirt_h, 1.0)
-    save(f"{out}/ground_normal.png", np.stack([dn[..., 0] * 0.5 + 0.5, dn[..., 1] * 0.5 + 0.5, np.full((N, N), 0.5), np.full((N, N), 0.5)], -1))
+    sn2 = normal_map(sand_h, 4.0)
+    save(f"{out}/ground_normal.png", np.stack([dn[..., 0] * 0.5 + 0.5, dn[..., 1] * 0.5 + 0.5, sn2[..., 0] * 0.5 + 0.5, sn2[..., 1] * 0.5 + 0.5], -1))
     save(f"{out}/stone_albedo.png", np.stack([stone] * 3 + [np.ones((N, N))], -1))
     sn = normal_map(stone_h, 1.0)
     save(f"{out}/stone_normal.png", np.concatenate([sn * 0.5 + 0.5, np.ones((N, N, 1))], -1))
     save(f"{out}/grass_strokes.png", np.stack([strokes] * 3 + [np.ones((N, N))], -1))
     if len(sys.argv) > 2:
-        tiles = [np.tile(dirt, (2, 2, 1)), np.tile(np.stack([stone] * 3, -1), (2, 2, 1)), np.tile(np.stack([strokes] * 3, -1), (2, 2, 1))]
+        tiles = [np.tile(dirt, (2, 2, 1)), np.tile(np.stack([stone] * 3, -1), (2, 2, 1)), np.tile(np.stack([strokes] * 3, -1), (2, 2, 1)), np.tile(sand, (2, 2, 1))]
         prev = np.concatenate([cv2.resize(t, (512, 512)) for t in tiles], 1)
         save(sys.argv[2], prev)
 

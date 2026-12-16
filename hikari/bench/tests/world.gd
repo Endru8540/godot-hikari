@@ -8,6 +8,8 @@ const VIEWS := [
 	["hill", Vector3(300, 0, 520), 30.0, Vector3(1.0, -0.15, 0.4)],
 	["meadow", Vector3(330, 0, 470), 1.7, Vector3(1.0, -0.12, 0.3)],
 	["path", Vector3(-14, 0, 20), 1.8, Vector3(0.62, -0.18, -0.78)],
+	["lake", Vector3(-320, 0, 330), 1.7, Vector3(0.0, -0.18, 1.0)],
+	["lake_air", Vector3(-320, 0, 250), 60.0, Vector3(0.0, -0.45, 1.0)],
 	["edge", Vector3(150, 0, 430), 2.2, Vector3(-0.6, -0.1, -0.8)],
 	["air", Vector3(40, 0, -400), 220.0, Vector3(0.2, -0.35, 1.0)],
 	["fly", Vector3(40, 0, -900), 120.0, Vector3(0.3, -0.27, 1.0)],
@@ -63,6 +65,10 @@ func _ready() -> void:
 	world.source = source
 	world.focus = cam
 	add_child(world)
+	var lakes := BenchWater.new()
+	lakes.world = world
+	lakes.level = BenchWorld.WATER_LEVEL
+	add_child(lakes)
 	grass = BenchGrass.new()
 	grass.world = world
 	grass.source = source

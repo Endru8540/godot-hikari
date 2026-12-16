@@ -21,6 +21,9 @@ static var enabled := true
 static var bot_move := Vector2.ZERO
 static var bot_sprint := false
 static var bot := false # The bot drives; the player's own input is ignored.
+static var invert_y := false
+static var vibration := true
+static var sensitivity := 1.0 # Camera turn speed (touch and mouse).
 static var _jump_pressed_usec := -1
 
 ## Camera turn: degrees per screen height dragged (touch) and per pixel (mouse).
@@ -133,7 +136,7 @@ func _input(event: InputEvent) -> void:
 		_on_drag(event.index, event.position, event.relative)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _mouse_captured:
-		look_accum += event.relative * mouse_deg_per_px
+		look_accum += event.relative * mouse_deg_per_px * sensitivity * Vector2(1.0, -1.0 if invert_y else 1.0)
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not DisplayServer.is_touchscreen_available() and not _mouse_captured:
 		_mouse_captured = true
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -158,7 +161,7 @@ func _on_press(p_index: int, p_position: Vector2) -> void:
 				press_jump()
 			else:
 				sprint_held = true
-			if OS.has_feature("mobile"):
+			if OS.has_feature("mobile") and vibration:
 				Input.vibrate_handheld(15)
 			queue_redraw()
 			return
@@ -186,7 +189,7 @@ func _on_drag(p_index: int, p_position: Vector2, p_relative: Vector2) -> void:
 		touch_move = (d / joy_radius).limit_length(1.0)
 		queue_redraw()
 	elif role == "cam":
-		look_accum += p_relative / get_viewport_rect().size.y * touch_deg_per_screen
+		look_accum += p_relative / get_viewport_rect().size.y * touch_deg_per_screen * sensitivity * Vector2(1.0, -1.0 if invert_y else 1.0)
 
 
 func _on_release(p_index: int) -> void:
