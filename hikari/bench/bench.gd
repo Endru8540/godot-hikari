@@ -100,6 +100,9 @@ var lights: Array[Light3D] = []
 var objects_root: Node3D
 var hud: Label
 var live_label: Label
+var time_button: Button
+var atmosphere_node: HikariAtmosphere
+const TIMES := [16.5, 18.0, 18.35, 7.0, 12.0]
 var viewport_rid: RID
 var object_count := OBJECT_COUNT # --objects=N on the command line, for CPU tests.
 var stage_started := false
@@ -372,6 +375,7 @@ func _apply_stage(p_id: String) -> void:
 			atmosphere.world_environment = world_env_node
 			atmosphere.time_of_day = 16.5
 			add_child(atmosphere)
+			atmosphere_node = atmosphere
 		"fx_sun_rays":
 			ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", true)
 		"fx_ao":
@@ -687,8 +691,21 @@ func _build_hud() -> void:
 	fx_view_button = _add_button(FX_DEBUG_VIEWS[0])
 	fx_view_button.visible = false
 	fx_view_button.pressed.connect(_cycle_fx_view)
+	time_button = _add_button("Время 16:30")
+	time_button.visible = false
+	time_button.pressed.connect(_cycle_time)
 	var again := _add_button("Заново")
 	again.pressed.connect(func(): get_tree().reload_current_scene())
+
+
+# Cycles the time of day of the atmosphere stage (free camera, after the run): afternoon, sunset, dusk, morning, noon.
+func _cycle_time() -> void:
+	if atmosphere_node == null:
+		return
+	var index := (TIMES.find(atmosphere_node.time_of_day) + 1) % TIMES.size()
+	atmosphere_node.time_of_day = TIMES[index]
+	var hours := int(TIMES[index])
+	time_button.text = "Время %02d:%02d" % [hours, int(round((TIMES[index] - hours) * 60.0))]
 
 
 func _add_button(p_text: String) -> Button:
@@ -708,6 +725,7 @@ func _toggle_free_camera() -> void:
 	results_button.visible = free_camera
 	resolution_button.visible = free_camera
 	fx_view_button.visible = free_camera and RenderingServer.get_current_rendering_method() == "hikari"
+	time_button.visible = free_camera and atmosphere_node != null
 	_update_resolution_button()
 	if free_camera:
 		# Start from where the scripted camera is.
