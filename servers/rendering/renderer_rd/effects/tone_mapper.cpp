@@ -158,6 +158,10 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	tonemap.push_constant.auto_exposure_scale = p_settings.auto_exposure_scale;
 	tonemap.push_constant.luminance_multiplier = p_settings.luminance_multiplier;
 	tonemap.push_constant.output_max_value = MAX(p_settings.max_value, 1.0f);
+	tonemap.push_constant.hikari_post[0] = p_settings.hikari_vignette;
+	tonemap.push_constant.hikari_post[1] = p_settings.hikari_grain;
+	tonemap.push_constant.hikari_post[2] = p_settings.hikari_chromatic;
+	tonemap.push_constant.hikari_post[3] = p_settings.hikari_seed;
 
 	tonemap.push_constant.flags |= p_settings.use_color_correction ? TONEMAP_FLAG_USE_COLOR_CORRECTION : 0;
 
@@ -244,6 +248,10 @@ void ToneMapper::tonemapper_mobile(RID p_source_color, RID p_dst_framebuffer, co
 	tonemap_mobile.push_constant.white = p_settings.white;
 	tonemap_mobile.push_constant.luminance_multiplier = p_settings.luminance_multiplier;
 	tonemap_mobile.push_constant.output_max_value = MAX(p_settings.max_value, 1.0f);
+	tonemap_mobile.push_constant.hikari_vignette = p_settings.hikari_vignette;
+	tonemap_mobile.push_constant.hikari_grain = p_settings.hikari_grain;
+	tonemap_mobile.push_constant.hikari_chromatic = p_settings.hikari_chromatic;
+	tonemap_mobile.push_constant.hikari_seed = p_settings.hikari_seed;
 
 	tonemap_mobile.push_constant.tonemapper_params[0] = p_settings.tonemapper_params[0];
 	tonemap_mobile.push_constant.tonemapper_params[1] = p_settings.tonemapper_params[1];
@@ -336,6 +344,10 @@ void ToneMapper::tonemapper_subpass(RD::DrawListID p_subpass_draw_list, RID p_so
 	tonemap_mobile.push_constant.white = p_settings.white;
 	tonemap_mobile.push_constant.luminance_multiplier = p_settings.luminance_multiplier;
 	tonemap_mobile.push_constant.output_max_value = MAX(p_settings.max_value, 1.0f);
+	tonemap_mobile.push_constant.hikari_vignette = p_settings.hikari_vignette;
+	tonemap_mobile.push_constant.hikari_grain = p_settings.hikari_grain;
+	tonemap_mobile.push_constant.hikari_chromatic = p_settings.hikari_chromatic;
+	tonemap_mobile.push_constant.hikari_seed = p_settings.hikari_seed;
 
 	tonemap_mobile.push_constant.tonemapper_params[0] = p_settings.tonemapper_params[0];
 	tonemap_mobile.push_constant.tonemapper_params[1] = p_settings.tonemapper_params[1];

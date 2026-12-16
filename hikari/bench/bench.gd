@@ -49,6 +49,7 @@ const FX_STAGES := [
 	{"id": "fx_water", "title": "FX-3. (эффекты) вода: кольцо озера вокруг персонажей", "diagnostic": true},
 	{"id": "fx_atmosphere", "title": "FX-4. (эффекты) атмосфера: небо по физике, дымка с солнцем, низкое солнце", "diagnostic": true},
 	{"id": "fx_sun_rays", "title": "FX-4. (эффекты) лучи солнца", "diagnostic": true},
+	{"id": "fx_post", "title": "FX-6. (эффекты) цветокоррекция, виньетка, зерно", "diagnostic": true},
 ]
 # Shelved effects, only with --fx-shelved: AO did not suit the anime look on the phone (flicker, hard edges) and cost
 # 2.3 ms there. The engine keeps it behind Environment.ssao_enabled, off unless a scene enables it.
@@ -110,6 +111,8 @@ var only_stage := 0 # --stage=N: set up stages 1..N at once and measure only sta
 
 
 func _ready() -> void:
+	# Post effects stay off until the FX-6 stage (the project default has a light vignette).
+	ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.0)
 	if OS.get_environment("HIKARI_BENCH_QUICK") == "1" or _bench_args().has("--quick"):
 		warmup_sec = 1.0
 		measure_sec = 2.0
@@ -378,6 +381,15 @@ func _apply_stage(p_id: String) -> void:
 			atmosphere_node = atmosphere
 		"fx_sun_rays":
 			ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", true)
+		"fx_post":
+			# Anime grade (warmer toward evening, driven by the time of day), light vignette and grain.
+			var grade := HikariGrade.new()
+			add_child(grade)
+			grade.world_environment = world_env_node
+			if atmosphere_node:
+				atmosphere_node.grade = grade
+			ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.18)
+			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
 		"fx_ao":
 			# Defaults of Environment (radius 1 m, intensity 2); quality from rendering/hikari/effects/ao/quality.
 			env.ssao_enabled = true

@@ -54,6 +54,7 @@ private:
 		MODE_RCAS,
 		MODE_EASU_HALF,
 		MODE_RCAS_HALF,
+		MODE_FAST,
 		MODE_MAX,
 	};
 
@@ -69,7 +70,7 @@ private:
 	FsrRasterShaderRD shader;
 	RID shader_version;
 	bool use_half = false;
-	PipelineCacheRD pipelines[2]; // EASU, RCAS (in the precision chosen at startup).
+	PipelineCacheRD pipelines[3]; // EASU, RCAS (in the precision chosen at startup), FAST.
 
 	void _draw(uint32_t p_pass, RID p_source, RID p_dest_fb, const PushConstant &p_push_constant);
 };

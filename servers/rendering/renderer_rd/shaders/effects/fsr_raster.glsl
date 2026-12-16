@@ -30,6 +30,9 @@
 
 // FSR 1 as two raster passes (EASU into an intermediate texture, RCAS into the destination), for renderers whose
 // render targets are not storage images (Hikari). Same AMD code and constants as fsr_upscale.glsl.
+// MODE_FAST: one pass instead of two (Hikari's default on mobile): the four source pixels around each output pixel
+// are sharpened with contrast-adaptive weights (the idea of AMD CAS) and blended bilinearly. No intermediate
+// texture is written and read back at the output size, which is most of FSR's cost on phones.
 
 #[vertex]
 
@@ -55,7 +58,9 @@ void main() {
 #define A_HALF
 #endif
 
+#ifndef MODE_FAST
 #include "thirdparty/amd-fsr/ffx_a.h"
+#endif
 
 layout(set = 0, binding = 0) uniform sampler2D source_image;
 
@@ -72,6 +77,49 @@ layout(push_constant, std430) uniform Params {
 	int pad2;
 }
 params;
+
+#ifdef MODE_FAST
+
+vec3 fetch(ivec2 p) {
+	return texelFetch(source_image, clamp(p, ivec2(0), ivec2(params.resolution_width, params.resolution_height) - 1), 0).rgb;
+}
+
+// Sharpens x against its four neighbors, less where the local contrast is already high (no halos, no clipping).
+vec3 sharpen(vec3 x, vec3 n, vec3 s, vec3 w, vec3 e, float strength) {
+	vec3 mn = min(x, min(min(n, s), min(w, e)));
+	vec3 mx = max(x, max(max(n, s), max(w, e)));
+	vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+	vec3 weight = -amp * mix(0.125, 0.2, strength);
+	return clamp((x + weight * (n + s + w + e)) / (1.0 + 4.0 * weight), 0.0, 1.0);
+}
+
+void main() {
+	vec2 p = gl_FragCoord.xy * vec2(params.resolution_width, params.resolution_height) / vec2(params.upscaled_width, params.upscaled_height) - 0.5;
+	ivec2 b = ivec2(floor(p));
+	vec2 f = p - vec2(b);
+	// The 4x4 neighborhood without its corners (12 pixels).
+	vec3 ta = fetch(b + ivec2(0, -1));
+	vec3 tb = fetch(b + ivec2(1, -1));
+	vec3 tc = fetch(b + ivec2(-1, 0));
+	vec3 td = fetch(b);
+	vec3 te = fetch(b + ivec2(1, 0));
+	vec3 tf = fetch(b + ivec2(2, 0));
+	vec3 tg = fetch(b + ivec2(-1, 1));
+	vec3 th = fetch(b + ivec2(0, 1));
+	vec3 ti = fetch(b + ivec2(1, 1));
+	vec3 tj = fetch(b + ivec2(2, 1));
+	vec3 tk = fetch(b + ivec2(0, 2));
+	vec3 tl = fetch(b + ivec2(1, 2));
+	// Godot's FSR sharpness is in stops: 0 is the strongest.
+	float strength = exp2(-params.sharpness);
+	vec3 sd = sharpen(td, ta, th, tc, te, strength);
+	vec3 se = sharpen(te, tb, ti, td, tf, strength);
+	vec3 sh = sharpen(th, td, tk, tg, ti, strength);
+	vec3 si = sharpen(ti, te, tl, th, tj, strength);
+	frag_color = vec4(mix(mix(sd, se, f.x), mix(sh, si, f.x), f.y), 1.0);
+}
+
+#else
 
 AU4 Const0, Const1, Const2, Const3;
 
@@ -140,3 +188,5 @@ void main() {
 #endif
 	frag_color = vec4(color, 1.0);
 }
+
+#endif

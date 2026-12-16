@@ -44,6 +44,11 @@ extends Node
 	set(value):
 		world_environment = value
 		apply()
+## Optional: warmed toward its evening look around sunrise and sunset.
+@export var grade: HikariGrade:
+	set(value):
+		grade = value
+		apply()
 
 # Same atmosphere as hikari_sky.gdshader (sea level): extinction per meter of air, and scale heights.
 const RAYLEIGH_BETA := Vector3(5.802e-6, 13.558e-6, 33.1e-6)
@@ -104,6 +109,10 @@ func apply() -> void:
 		sun.light_color = color
 		sun.light_energy = sun_energy * brightness * above
 		sun.visible = above > 0.0
+
+	if grade:
+		# Golden hour: the sun between about 0 and 15 degrees above the horizon (and the dusk just after).
+		grade.golden_hour = clampf(1.0 - absf(dir.y - 0.05) / 0.22, 0.0, 1.0)
 
 	if world_environment and world_environment.environment:
 		var env := world_environment.environment

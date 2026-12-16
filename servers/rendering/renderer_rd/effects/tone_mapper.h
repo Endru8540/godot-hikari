@@ -123,6 +123,8 @@ private:
 		float luminance_multiplier; //  4 - 96
 
 		float tonemapper_params[4]; //  16 - 112
+
+		float hikari_post[4]; // 16 - 128: vignette, grain, chromatic aberration, grain seed.
 	};
 
 	struct TonemapPushConstantMobile {
@@ -139,7 +141,11 @@ private:
 
 		float tonemapper_params[4]; //  16 - 64
 		float output_max_value; //  4 - 68
-		float pad[3]; //  12 - 80
+		float hikari_vignette; //  4 - 72
+		float hikari_grain; //  4 - 76
+		float hikari_chromatic; //  4 - 80
+		float hikari_seed; //  4 - 84
+		float pad[3]; //  12 - 96
 	};
 
 	/* tonemap actually writes to a framebuffer, which is
@@ -165,6 +171,12 @@ public:
 	~ToneMapper();
 
 	struct TonemapSettings {
+		// Hikari post effects (rendering/hikari/post/*): vignette, film grain, chromatic aberration; frame for grain.
+		float hikari_vignette = 0.0f;
+		float hikari_grain = 0.0f;
+		float hikari_chromatic = 0.0f;
+		float hikari_seed = 0.0f;
+
 		bool use_glow = false;
 		RSE::EnvironmentGlowBlendMode glow_mode = RSE::ENV_GLOW_BLEND_MODE_SCREEN;
 		float glow_intensity = 0.3;

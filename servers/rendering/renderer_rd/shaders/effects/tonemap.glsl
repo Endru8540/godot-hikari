@@ -84,10 +84,25 @@ layout(push_constant, std430) uniform Params {
 	float luminance_multiplier;
 
 	vec4 tonemapper_params;
+
+	vec4 hikari_post; // Vignette, grain, chromatic aberration, grain seed.
 }
 params;
 
 layout(location = 0) out vec4 frag_color;
+
+// Hikari post effects, shared by both tonemap shaders.
+float hikari_vignette_factor(vec2 uv, float aspect, float amount) {
+	vec2 d = (uv - 0.5) * vec2(aspect, 1.0) / (0.5 * sqrt(aspect * aspect + 1.0)); // 1 in the corners.
+	return 1.0 - amount * smoothstep(0.3, 1.05, length(d));
+}
+
+float hikari_grain_noise(vec2 pixel, float seed) {
+	vec3 p = fract(vec3(pixel, seed) * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	// Two hashes summed: a softer, film-like distribution than white noise.
+	return fract((p.x + p.y) * p.z) + fract((p.y + p.z) * p.x) - 1.0;
+}
 
 // Based on Reinhard's extended formula, see equation 4 in https://doi.org/cjbgrt
 vec3 tonemap_reinhard(vec3 color) {
@@ -876,6 +891,11 @@ void main() {
 	vec4 color = textureLod(source_color, vec3(uv_interp, ViewIndex), 0.0f);
 #else
 	vec4 color = textureLod(source_color, uv_interp, 0.0f);
+	if (params.hikari_post.z > 0.0) {
+		vec2 offset = (uv_interp - 0.5) * params.hikari_post.z * 0.012;
+		color.r = textureLod(source_color, uv_interp - offset, 0.0f).r;
+		color.b = textureLod(source_color, uv_interp + offset, 0.0f).b;
+	}
 #endif
 	color.rgb *= params.luminance_multiplier;
 
@@ -911,6 +931,10 @@ void main() {
 	// Tonemap to lower dynamic range.
 
 	color.rgb = apply_tonemapping(color.rgb);
+
+	if (params.hikari_post.x > 0.0) {
+		color.rgb *= hikari_vignette_factor(uv_interp, params.pixel_size.y / params.pixel_size.x, params.hikari_post.x);
+	}
 
 	// Post-tonemap glow.
 
@@ -961,6 +985,11 @@ void main() {
 		}
 	} else if (bool(params.flags & FLAG_CONVERT_TO_SRGB)) {
 		color.rgb = linear_to_srgb(color.rgb);
+	}
+
+	if (params.hikari_post.y > 0.0) {
+		float luma = clamp(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+		color.rgb += hikari_grain_noise(gl_FragCoord.xy, params.hikari_post.w) * params.hikari_post.y * (1.0 - abs(luma * 2.0 - 1.0) * 0.7);
 	}
 
 	// Debanding should be done at the end of tonemapping, but before writing to the LDR buffer.

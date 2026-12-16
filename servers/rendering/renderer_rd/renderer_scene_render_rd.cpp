@@ -453,6 +453,16 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
 	RD::get_singleton()->draw_command_end_label();
 }
 
+void RendererSceneRenderRD::_hikari_post_settings(RendererRD::ToneMapper::TonemapSettings &r_tonemap) {
+	if (OS::get_singleton()->get_current_rendering_method() != "hikari") {
+		return;
+	}
+	r_tonemap.hikari_vignette = GLOBAL_GET_CACHED(float, "rendering/hikari/post/vignette");
+	r_tonemap.hikari_grain = GLOBAL_GET_CACHED(float, "rendering/hikari/post/grain") * 0.08f;
+	r_tonemap.hikari_chromatic = GLOBAL_GET_CACHED(float, "rendering/hikari/post/chromatic_aberration");
+	r_tonemap.hikari_seed = float(RSG::rasterizer->get_frame_number() % 997);
+}
+
 void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const RenderDataRD *p_render_data, bool p_use_msaa) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -751,6 +761,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		tonemap.use_1d_color_correction = false;
 		tonemap.color_correction_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 		tonemap.convert_to_srgb = !using_hdr;
+		_hikari_post_settings(tonemap);
 
 		if (can_use_effects && p_render_data->environment.is_valid()) {
 			tonemap.use_bcs = environment_get_adjustments_enabled(p_render_data->environment);
@@ -965,6 +976,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 	tonemap.use_1d_color_correction = false;
 	tonemap.color_correction_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 	tonemap.convert_to_srgb = !using_hdr;
+	_hikari_post_settings(tonemap);
 
 	if (can_use_effects && p_render_data->environment.is_valid()) {
 		tonemap.use_bcs = environment_get_adjustments_enabled(p_render_data->environment);
