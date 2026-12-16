@@ -138,6 +138,11 @@ layout(location = 9) out float dp_clip;
 
 #endif
 
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+// Hikari probe GI evaluated per vertex (rendering/hikari/gi/per_vertex): sun bounce (rgb) and sky factor, faded.
+layout(location = 11) out vec4 hikari_gi_interp;
+#endif
+
 #if defined(MODE_RENDER_MOTION_VECTORS)
 layout(location = 12) out highp vec4 screen_position;
 layout(location = 13) out highp vec4 prev_screen_position;
@@ -526,6 +531,30 @@ void vertex_shader(in vec3 vertex,
 #if defined(TANGENT_USED) || defined(NORMAL_MAP_USED) || defined(LIGHT_ANISOTROPY_USED) || defined(BENT_NORMAL_MAP_USED)
 	tangent_interp = hvec3(normalize(tangent_highp));
 	binormal_interp = hvec3(normalize(binormal_highp));
+#endif
+
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	hikari_gi_interp = vec4(0.0, 0.0, 0.0, 1.0);
+	if (hikari_gi.origin_enabled.w > 0.5 && hikari_gi.grid.w > 0.5) {
+		vec3 gi_world = (inv_view_matrix * vec4(vertex, 1.0)).xyz;
+		vec3 gi_uvw = (gi_world - hikari_gi.origin_enabled.xyz) * hikari_gi.inv_size_fade.xyz;
+		vec3 gi_edge = min(gi_uvw, 1.0 - gi_uvw);
+		float gi_fade = clamp(min(gi_edge.x, min(gi_edge.y, gi_edge.z)) * hikari_gi.inv_size_fade.w, 0.0, 1.0);
+		if (gi_fade > 0.0) {
+#ifdef NORMAL_USED
+			vec3 gi_n = normalize(mat3(inv_view_matrix) * normal_highp);
+#else
+			vec3 gi_n = vec3(0.0, 1.0, 0.0);
+#endif
+			gi_uvw += gi_n * 0.5 / hikari_gi.grid.xyz;
+			vec4 sky = textureLod(sampler3D(hikari_gi_sky, SAMPLER_LINEAR_CLAMP), gi_uvw, 0.0);
+			vec4 ba = textureLod(sampler3D(hikari_gi_bounce_a, SAMPLER_LINEAR_CLAMP), gi_uvw, 0.0);
+			vec2 bb = textureLod(sampler3D(hikari_gi_bounce_b, SAMPLER_LINEAR_CLAMP), gi_uvw, 0.0).xy;
+			float sky_factor = mix(1.0, max(sky.x + dot(sky.yzw, gi_n), 0.0), hikari_gi.bounce_color.w);
+			vec3 bounce = ba.rgb * max(1.0 + dot(vec3(ba.a, bb), gi_n), 0.0) * hikari_gi.bounce_color.rgb;
+			hikari_gi_interp = vec4(bounce * gi_fade, mix(1.0, sky_factor, gi_fade));
+		}
+	}
 #endif
 
 // VERTEX LIGHTING
@@ -992,6 +1021,10 @@ layout(location = 8) in vec4 specular_light_interp;
 
 layout(location = 9) in float dp_clip;
 
+#endif
+
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+layout(location = 11) in vec4 hikari_gi_interp;
 #endif
 
 #if defined(MODE_RENDER_MOTION_VECTORS)
@@ -1755,7 +1788,9 @@ void main() {
 #ifndef USE_LIGHTMAP
 	// Hikari probe GI: baked sky occlusion and sun bounce of the world (light off the ground, walls and objects),
 	// fading out at the edges of the volume.
-	if (hikari_gi.origin_enabled.w > 0.5) {
+	if (hikari_gi.origin_enabled.w > 0.5 && hikari_gi.grid.w > 0.5) {
+		ambient_light = ambient_light * half(hikari_gi_interp.a) + hvec3(hikari_gi_interp.rgb);
+	} else if (hikari_gi.origin_enabled.w > 0.5) {
 		vec3 gi_world = (inv_view_matrix * vec4(vertex, 1.0)).xyz;
 		vec3 gi_uvw = (gi_world - hikari_gi.origin_enabled.xyz) * hikari_gi.inv_size_fade.xyz;
 		vec3 gi_edge = min(gi_uvw, 1.0 - gi_uvw);

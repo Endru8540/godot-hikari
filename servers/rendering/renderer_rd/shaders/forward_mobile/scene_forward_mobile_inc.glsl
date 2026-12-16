@@ -468,7 +468,7 @@ layout(set = 1, binding = 31, std140) uniform HikariGIParams {
 	vec4 origin_enabled; // Volume corner (world), w: 1 when the volume is active.
 	vec4 inv_size_fade; // 1 / volume size, w: edge fade sharpness (volume units^-1).
 	vec4 bounce_color; // Sun light color * energy * bounce strength, w: sky visibility strength.
-	vec4 grid; // xyz: probe count per axis.
+	vec4 grid; // xyz: probe count per axis, w: 1 to evaluate per vertex (cheaper, softer).
 }
 hikari_gi;
 

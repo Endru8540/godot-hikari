@@ -1155,7 +1155,7 @@ void RenderForwardMobile::_hikari_gi_update() {
 			v[0].x, v[0].y, v[0].z, 1.0f,
 			1.0f / v[1].x, 1.0f / v[1].y, 1.0f / v[1].z, v[1].w,
 			v[2].x, v[2].y, v[2].z, v[2].w,
-			v[3].x, v[3].y, v[3].z, 0.0f
+			v[3].x, v[3].y, v[3].z, GLOBAL_GET_CACHED(bool, "rendering/hikari/gi/per_vertex") ? 1.0f : 0.0f
 		};
 		memcpy(data, values, sizeof(data));
 	} else {

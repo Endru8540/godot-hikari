@@ -51,6 +51,7 @@ const FX_STAGES := [
 	{"id": "fx_sun_rays", "title": "FX-4. (эффекты) лучи солнца", "diagnostic": true},
 	{"id": "fx_post", "title": "FX-6. (эффекты) цветокоррекция, виньетка, зерно", "diagnostic": true},
 	{"id": "fx_gi", "title": "FX-7. (эффекты) GI: пробы света, тень неба и отражённый свет солнца", "diagnostic": true},
+	{"id": "fx_gi_vertex", "title": "FX-7. (эффекты) GI по вершинам (дешевле)", "diagnostic": true},
 	{"id": "fx_motion_blur", "title": "FX-6. (эффекты) размытие в движении", "diagnostic": true},
 	{"id": "fx_dof", "title": "FX-6. (эффекты) глубина резкости: фон за персонажами размыт", "diagnostic": true},
 ]
@@ -92,6 +93,15 @@ var buttons: HBoxContainer
 var results_button: Button
 var resolution_button: Button
 var fx_view_button: Button
+var settings_button: Button
+var settings_panel: PanelContainer
+var settings_list: VBoxContainer
+var settings_touches := {} # Touches that began on the settings panel (they do not move the camera).
+var gpu_smoothed := 0.0
+var water_node: HikariWater
+var gi_node: HikariGI
+var grade_node: HikariGrade
+var dof_attributes: CameraAttributesPractical
 
 var camera: Camera3D
 var sun: DirectionalLight3D
@@ -134,6 +144,7 @@ func _ready() -> void:
 	_build_characters()
 	_build_lights()
 	_build_objects()
+	only_stage = mini(only_stage, stages.size())
 	if only_stage > 0:
 		for i in only_stage - 1:
 			_apply_stage(stages[i]["id"])
@@ -160,7 +171,7 @@ func _apply_window_args() -> void:
 		elif arg == "--fx-shelved":
 			stages.append_array(FX_SHELVED_STAGES)
 		elif arg.begins_with("--stage="):
-			only_stage = clampi(arg.trim_prefix("--stage=").to_int(), 0, STAGES.size())
+			only_stage = maxi(arg.trim_prefix("--stage=").to_int(), 0) # Clamped to the stages once all options are read.
 		elif arg.begins_with("--objects="):
 			object_count = maxi(0, arg.trim_prefix("--objects=").to_int())
 		elif arg.begins_with("--res="):
@@ -371,7 +382,7 @@ func _apply_stage(p_id: String) -> void:
 			ground.visible = false
 			BenchLake.build_terrain(self, (ground.material_override as StandardMaterial3D).albedo_color)
 		"fx_water":
-			BenchLake.build_water(self)
+			water_node = BenchLake.build_water(self)
 		"fx_atmosphere":
 			# Physical sky of the kit driven by HikariAtmosphere at 16:30: the sun low in the west, its light gold,
 			# haze colored by the sky; the camera faces the sun during part of the orbit.
@@ -390,6 +401,7 @@ func _apply_stage(p_id: String) -> void:
 			# Anime grade (warmer toward evening, driven by the time of day), light vignette and grain.
 			var grade := HikariGrade.new()
 			add_child(grade)
+			grade_node = grade
 			grade.world_environment = world_env_node
 			if atmosphere_node:
 				atmosphere_node.grade = grade
@@ -397,7 +409,10 @@ func _apply_stage(p_id: String) -> void:
 			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
 		"fx_gi":
 			_bake_gi()
+		"fx_gi_vertex":
+			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", true)
 		"fx_motion_blur":
+			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", false)
 			ProjectSettings.set_setting("rendering/hikari/post/motion_blur", 0.5)
 		"fx_dof":
 			# As in a character close-up: the characters sharp, the field behind them soft.
@@ -407,6 +422,7 @@ func _apply_stage(p_id: String) -> void:
 			attributes.dof_blur_far_transition = 8.0
 			attributes.dof_blur_amount = 0.08
 			camera.attributes = attributes
+			dof_attributes = attributes
 		"fx_ao":
 			# Defaults of Environment (radius 1 m, intensity 2); quality from rendering/hikari/effects/ao/quality.
 			env.ssao_enabled = true
@@ -441,6 +457,7 @@ func _bake_gi() -> void:
 	gi.sun = sun
 	gi.bake_root = self
 	add_child(gi)
+	gi_node = gi
 	var seconds := await gi.bake()
 	print("HIKARI_BENCH gi baked ", gi.data.grid, " in ", seconds, " s")
 	var entry: Dictionary = stages[stage_index].duplicate()
@@ -459,8 +476,10 @@ func _process(p_delta: float) -> void:
 	if finished:
 		live_label.visible = not results_panel.visible
 		if live_label.visible:
+			# GPU time smoothed over about half a second, so a change of a setting reads as a steady number.
+			gpu_smoothed = lerpf(gpu_smoothed, RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid), clampf(p_delta * 4.0, 0.0, 1.0))
 			live_label.text = "FPS %.0f · GPU %.2f мс · полигонов %s (тени %s) · вызовов %d" % [
-				Engine.get_frames_per_second(), RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid),
+				Engine.get_frames_per_second(), gpu_smoothed,
 				_format_count(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 				_format_count(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)),
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
@@ -688,6 +707,14 @@ func _finish() -> void:
 	print("HIKARI_BENCH saved to ", ProjectSettings.globalize_path(path))
 	if _bench_args().has("--exit"):
 		get_tree().quit()
+	if OS.get_environment("BENCH_SETTINGS_SHOT") != "":
+		# Test hook: opens the free camera and the settings panel and saves a screenshot.
+		_toggle_free_camera()
+		_toggle_settings()
+		for i in 8:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("BENCH_SETTINGS_SHOT"))
+		get_tree().quit()
 
 
 func _build_hud() -> void:
@@ -742,6 +769,9 @@ func _build_hud() -> void:
 	fx_view_button = _add_button(FX_DEBUG_VIEWS[0])
 	fx_view_button.visible = false
 	fx_view_button.pressed.connect(_cycle_fx_view)
+	settings_button = _add_button("Настройки")
+	settings_button.visible = false
+	settings_button.pressed.connect(_toggle_settings)
 	time_button = _add_button("Время 16:30")
 	time_button.visible = false
 	time_button.pressed.connect(_cycle_time)
@@ -777,6 +807,9 @@ func _toggle_free_camera() -> void:
 	resolution_button.visible = free_camera
 	fx_view_button.visible = free_camera and RenderingServer.get_current_rendering_method() == "hikari"
 	time_button.visible = free_camera and atmosphere_node != null
+	settings_button.visible = free_camera
+	if not free_camera and settings_panel:
+		settings_panel.visible = false
 	_update_resolution_button()
 	if free_camera:
 		# Start from where the scripted camera is.
@@ -853,6 +886,20 @@ func _pan(p_relative: Vector2) -> void:
 func _unhandled_input(p_event: InputEvent) -> void:
 	if not free_camera:
 		return
+	# Touches that start on the settings panel scroll it or move its sliders, not the camera.
+	if p_event is InputEventScreenTouch or p_event is InputEventScreenDrag:
+		var on_panel: bool = settings_panel != null and settings_panel.visible and settings_panel.get_global_rect().has_point(p_event.position)
+		if p_event is InputEventScreenTouch:
+			if p_event.pressed and on_panel:
+				settings_touches[p_event.index] = true
+				return
+			if not p_event.pressed and settings_touches.has(p_event.index):
+				settings_touches.erase(p_event.index)
+				return
+		elif settings_touches.has(p_event.index):
+			return
+	if p_event is InputEventMouse and settings_panel != null and settings_panel.visible and settings_panel.get_global_rect().has_point(p_event.position):
+		return
 	# Touch: one finger rotates; two fingers pinch to zoom and move together to pan.
 	if p_event is InputEventScreenTouch:
 		if p_event.pressed:
@@ -890,6 +937,284 @@ func _unhandled_input(p_event: InputEvent) -> void:
 		_zoom(1.0 / maxf(p_event.factor, 0.01))
 	elif p_event is InputEventPanGesture:
 		_rotate(p_event.delta * 8.0)
+
+
+# --- Graphics settings (free camera) -----------------------------------------------------------------------
+# Every effect and graphics setting of the scene, live, each with what it does, to look at them one by one. The
+# FPS and GPU time at the top left show what each costs.
+
+func _toggle_settings() -> void:
+	if settings_panel == null:
+		_build_settings_panel()
+	settings_panel.visible = not settings_panel.visible
+	if settings_panel.visible:
+		_fill_settings()
+		results_panel.visible = false
+		results_button.text = "Результаты"
+	settings_button.text = "Скрыть настройки" if settings_panel.visible else "Настройки"
+
+
+func _build_settings_panel() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	settings_panel = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.05, 0.06, 0.09, 0.82)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(14)
+	settings_panel.add_theme_stylebox_override("panel", style)
+	var width := minf(660.0, screen.x * 0.42)
+	settings_panel.position = Vector2(screen.x - width - 12.0, 12.0)
+	settings_panel.size = Vector2(width, screen.y - 110.0)
+	settings_panel.visible = false
+	(buttons.get_parent() as CanvasLayer).add_child(settings_panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.scroll_deadzone = 12
+	settings_panel.add_child(scroll)
+	settings_list = VBoxContainer.new()
+	settings_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	settings_list.add_theme_constant_override("separation", 10)
+	scroll.add_child(settings_list)
+
+
+func _fill_settings() -> void:
+	for child in settings_list.get_children():
+		child.queue_free()
+	var vp := get_viewport()
+
+	if atmosphere_node:
+		_settings_section("Время и небо")
+		_settings_slider("Время суток", "Где солнце: цвет света и неба, длина теней. Отражённый свет GI идёт за солнцем.", 0.0, 24.0, 0.05,
+				func(): return atmosphere_node.time_of_day, func(v): atmosphere_node.time_of_day = v,
+				func(v): return "%02d:%02d" % [int(v), int(fmod(v, 1.0) * 60.0)])
+		_settings_slider("Ход времени", "Сколько игровых часов проходит за секунду; 0 — время стоит.", 0.0, 1.0, 0.01,
+				func(): return atmosphere_node.hours_per_second, func(v): atmosphere_node.hours_per_second = v)
+		_settings_slider("Дымка", "Воздушная перспектива: даль светлеет и окрашивается в цвет неба, утром гуще.", 0.0, 3.0, 0.05,
+				func(): return atmosphere_node.haze, func(v): atmosphere_node.haze = v)
+		_settings_slider("Яркость солнца", "Сила солнечного света в полдень (к закату слабеет сама).", 0.0, 3.0, 0.05,
+				func(): return atmosphere_node.sun_energy, func(v): atmosphere_node.sun_energy = v)
+
+	_settings_section("Свет и тени")
+	_settings_toggle("Тени солнца", "Каскадные тени (4 каскада). Одна из главных нагрузок; на закате тени длиннее и дороже.",
+			func(): return sun.shadow_enabled, func(v): sun.shadow_enabled = v)
+	_settings_slider("Дальность теней", "Дальше этого теней нет: меньше — дешевле и чётче вблизи.", 20.0, 200.0, 5.0,
+			func(): return sun.directional_shadow_max_distance, func(v): sun.directional_shadow_max_distance = v, func(v): return "%d м" % v)
+	_settings_toggle("192 источника света", "Точечные и прожекторные источники сцены (8 из них с тенями).",
+			func(): return lights[0].visible if not lights.is_empty() else false, _set_lights)
+	_settings_toggle("Свечение (Glow)", "Ореол вокруг ярких мест: солнце, блики воды, яркое небо.",
+			func(): return env.glow_enabled, func(v): env.glow_enabled = v)
+
+	if gi_node:
+		_settings_section("GI: непрямой свет")
+		_settings_toggle("Пробы света", "Темнее в углах, под навесами и между объектами; цветной свет, отражённый от земли и стен (низ персонажей зеленее от травы).",
+				func(): return gi_node.visible, func(v): gi_node.visible = v)
+		_settings_toggle("По вершинам", "Считать GI в вершинах, а не в каждом пикселе: дешевле, мягче на крупных плоских гранях.",
+				func(): return ProjectSettings.get_setting("rendering/hikari/gi/per_vertex"), func(v): ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", v))
+		_settings_slider("Отражённый свет", "Сила света солнца, отражённого от поверхностей.", 0.0, 3.0, 0.05,
+				func(): return gi_node.bounce_strength, func(v): gi_node.bounce_strength = v)
+		_settings_slider("Тень неба", "Насколько закрытые места темнее открытых.", 0.0, 1.0, 0.05,
+				func(): return gi_node.sky_occlusion, func(v): gi_node.sky_occlusion = v)
+
+	_settings_section("Лучи солнца")
+	_settings_toggle("Лучи", "Лучи от солнца сквозь объекты и персонажей, когда смотришь в сторону солнца.",
+			func(): return ProjectSettings.get_setting("rendering/hikari/effects/sun_rays/enabled"), func(v): ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", v))
+	_settings_slider("Яркость лучей", "", 0.0, 2.0, 0.05,
+			func(): return ProjectSettings.get_setting("rendering/hikari/effects/sun_rays/intensity"), func(v): ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/intensity", v))
+	_settings_slider("Длина лучей", "Как далеко лучи тянутся по экрану от солнца.", 0.1, 1.0, 0.05,
+			func(): return ProjectSettings.get_setting("rendering/hikari/effects/sun_rays/length"), func(v): ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/length", v))
+
+	if water_node and water_node.material:
+		var water := water_node.material
+		_settings_section("Вода")
+		_settings_choice("Качество воды", "Точность отражений (шаги SSR) и мелкая рябь. На телефоне по умолчанию низкое.", ["Низкое", "Среднее", "Высокое"],
+				_water_quality,
+				func(v): water_node.quality = v)
+		for param in [["Сила волн", "wave_strength", 0.0, 1.0, "Высота и крутизна волн."],
+				["Блики", "glitter_strength", 0.0, 200.0, "Искры солнца на гребнях: слепящие точки и звёздочки."],
+				["Каустика", "caustic_strength", 0.0, 3.0, "Световая сетка на дне от преломления волн."],
+				["Пена", "foam_strength", 0.0, 2.0, "Линия пены у берега и полосы, бегущие к нему."],
+				["Преломление", "refraction", 0.0, 0.1, "Как сильно волны искажают дно."]]:
+			var key: String = param[1]
+			_settings_slider(param[0], param[4], param[2], param[3], (param[3] - param[2]) / 100.0,
+					func(): return _shader_param(water, key), func(v): water.set_shader_parameter(key, v))
+
+	_settings_section("Цвет и постобработка")
+	_settings_toggle("Цветокоррекция", "Аниме-грейд: мягкие тени, контраст, насыщенность, тёплый свет к вечеру.",
+			func(): return env.adjustment_enabled, func(v): env.adjustment_enabled = v)
+	if grade_node:
+		_settings_slider("Контраст", "", 0.0, 1.0, 0.01, func(): return grade_node.contrast, func(v): grade_node.contrast = v)
+		_settings_slider("Насыщенность", "", 0.0, 2.0, 0.01, func(): return grade_node.saturation, func(v): grade_node.saturation = v)
+		_settings_slider("Сочность (вибранс)", "Насыщает бледные цвета сильнее ярких, не пережигая кожу.", 0.0, 1.0, 0.01,
+				func(): return grade_node.vibrance, func(v): grade_node.vibrance = v)
+		_settings_slider("Подъём теней", "Высветляет самые тёмные места: мягче, «аниме-воздух».", 0.0, 0.1, 0.001,
+				func(): return grade_node.lift, func(v): grade_node.lift = v)
+	for param in [["Виньетка", "vignette", "Затемнение к краям кадра."], ["Зерно", "grain", "Плёночный шум, прячет полосы на градиентах неба."],
+			["Хроматическая аберрация", "chromatic_aberration", "Цветные края к краям кадра, как у объектива."],
+			["Размытие в движении", "motion_blur", "Смаз при движении камеры и объектов (~2 мс на телефоне)."]]:
+		var path: String = "rendering/hikari/post/" + param[1]
+		_settings_slider(param[0], param[2], 0.0, 1.0, 0.01, func(): return ProjectSettings.get_setting(path), func(v): ProjectSettings.set_setting(path, v))
+	_settings_choice("Выборки размытия", "Больше — плавнее смаз, дороже.", ["4", "8", "12", "16"],
+			func(): return clampi(int(ProjectSettings.get_setting("rendering/hikari/post/motion_blur_samples")) / 4 - 1, 0, 3),
+			func(v): ProjectSettings.set_setting("rendering/hikari/post/motion_blur_samples", (v + 1) * 4))
+	_settings_toggle("Глубина резкости", "Размытие дальнего плана, как в катсценах (~5 мс на телефоне).",
+			func(): return camera.attributes != null, _set_dof)
+	_settings_slider("DOF: расстояние", "С какого расстояния начинается размытие.", 2.0, 60.0, 0.5,
+			func(): return dof_attributes.dof_blur_far_distance if dof_attributes else 10.0, _set_dof_distance, func(v): return "%.1f м" % v)
+	_settings_slider("DOF: сила", "", 0.0, 0.3, 0.005,
+			func(): return dof_attributes.dof_blur_amount if dof_attributes else 0.08, _set_dof_amount)
+
+	_settings_section("Сглаживание и разрешение")
+	_settings_slider("Масштаб 3D", "Доля разрешения экрана для 3D; остальное достраивает апскейл. Сильнее всего влияет на FPS.", 0.5, 1.0, 0.01,
+			func(): return vp.scaling_3d_scale, _set_scale, func(v): return "%d%%" % roundi(v * 100.0))
+	_settings_choice("Апскейл", "Как картинка растягивается до экрана: FSR 1 — чётче с шарпенингом.", ["Билинейный", "FSR 1"],
+			func(): return 1 if vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR else 0,
+			func(v): vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if v == 1 else Viewport.SCALING_3D_MODE_BILINEAR)
+	_settings_slider("Резкость апскейла", "0 — максимальная резкость, 2 — мягко.", 0.0, 2.0, 0.05,
+			func(): return vp.fsr_sharpness, func(v): vp.fsr_sharpness = v)
+	_settings_toggle("Апскейл в одном проходе", "FSR вместе с тонмаппингом: на ~1 мс дешевле на телефоне.",
+			func(): return ProjectSettings.get_setting("rendering/hikari/post/single_pass_upscale"), func(v): ProjectSettings.set_setting("rendering/hikari/post/single_pass_upscale", v))
+	_settings_toggle("TAA", "Временное сглаживание: убирает лесенки и мерцание за счёт прошлых кадров.",
+			func(): return vp.use_taa, func(v): vp.use_taa = v)
+	_settings_choice("MSAA", "Классическое сглаживание краёв: дорого на телефоне, с TAA не нужно.", ["Выкл", "2x", "4x"],
+			func(): return [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X].find(vp.msaa_3d),
+			func(v): vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][v])
+
+	_settings_section("Сцена и отладка")
+	_settings_toggle("4000 объектов", "Фигуры вокруг: нагрузка на отсечение, вызовы и тени.",
+			func(): return objects_root.visible, func(v): objects_root.visible = v)
+	if RenderingServer.get_current_rendering_method() == "hikari":
+		_settings_choice("Вид буферов", "Что видят эффекты: глубина, нормали, шероховатость, Hi-Z, скорость, AO.", FX_DEBUG_VIEWS,
+				func(): return int(ProjectSettings.get_setting("rendering/hikari/effects/debug_view")), _set_debug_view)
+		_settings_toggle("AO (отложено)", "Затенение углов из экрана; отключено — мерцало и не в аниме-стиле. Для сравнения.",
+				func(): return env.ssao_enabled, func(v): env.ssao_enabled = v)
+
+
+# A material's parameter, or the shader's default when the material does not set it.
+static func _shader_param(p_material: ShaderMaterial, p_name: String) -> Variant:
+	var value: Variant = p_material.get_shader_parameter(p_name)
+	if value == null and p_material.shader:
+		value = RenderingServer.shader_get_parameter_default(p_material.shader.get_rid(), p_name)
+	return value
+
+
+func _set_lights(p_on: bool) -> void:
+	for light in lights:
+		light.visible = p_on
+
+
+func _water_quality() -> int:
+	var quality := int(water_node.quality)
+	return quality if quality >= 0 else (0 if OS.has_feature("mobile") else 2)
+
+
+func _set_dof(p_on: bool) -> void:
+	if p_on and dof_attributes == null:
+		dof_attributes = CameraAttributesPractical.new()
+		dof_attributes.dof_blur_far_enabled = true
+		dof_attributes.dof_blur_far_distance = 10.0
+		dof_attributes.dof_blur_far_transition = 8.0
+		dof_attributes.dof_blur_amount = 0.08
+	camera.attributes = dof_attributes if p_on else null
+
+
+func _set_dof_distance(p_value: float) -> void:
+	if dof_attributes:
+		dof_attributes.dof_blur_far_distance = p_value
+
+
+func _set_dof_amount(p_value: float) -> void:
+	if dof_attributes:
+		dof_attributes.dof_blur_amount = p_value
+
+
+func _set_scale(p_value: float) -> void:
+	get_viewport().scaling_3d_scale = p_value
+	_update_resolution_button()
+
+
+func _set_debug_view(p_view: int) -> void:
+	ProjectSettings.set_setting("rendering/hikari/effects/debug_view", p_view)
+	ProjectSettings.set_setting("rendering/hikari/effects/debug_hiz_level", 1)
+	fx_view_button.text = FX_DEBUG_VIEWS[p_view]
+
+
+func _settings_section(p_title: String) -> void:
+	var label := Label.new()
+	label.text = p_title
+	label.add_theme_font_size_override("font_size", 24)
+	label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.5))
+	settings_list.add_child(label)
+
+
+# A row: name and value on top, the control, then what the setting does in small grey text.
+func _settings_row(p_title: String, p_description: String, p_control: Control, r_value: Label = null) -> void:
+	var row := VBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	var top := HBoxContainer.new()
+	var name_label := Label.new()
+	name_label.text = p_title
+	name_label.add_theme_font_size_override("font_size", 20)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(name_label)
+	if r_value:
+		r_value.add_theme_font_size_override("font_size", 20)
+		top.add_child(r_value)
+	if not p_control is HSlider:
+		top.add_child(p_control)
+	row.add_child(top)
+	if p_control is HSlider:
+		row.add_child(p_control)
+	if p_description != "":
+		var description := Label.new()
+		description.text = p_description
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.add_theme_font_size_override("font_size", 16)
+		description.add_theme_color_override("font_color", Color(0.72, 0.75, 0.8))
+		row.add_child(description)
+	settings_list.add_child(row)
+
+
+func _settings_toggle(p_title: String, p_description: String, p_get: Callable, p_set: Callable) -> void:
+	var check := CheckButton.new()
+	check.button_pressed = bool(p_get.call())
+	check.focus_mode = Control.FOCUS_NONE
+	check.custom_minimum_size = Vector2(90, 48)
+	check.toggled.connect(func(v): p_set.call(v))
+	_settings_row(p_title, p_description, check)
+
+
+func _settings_slider(p_title: String, p_description: String, p_min: float, p_max: float, p_step: float, p_get: Callable, p_set: Callable, p_format: Callable = Callable()) -> void:
+	var slider := HSlider.new()
+	slider.min_value = p_min
+	slider.max_value = p_max
+	slider.step = p_step
+	var current: Variant = p_get.call()
+	slider.value = float(current) if current != null else p_min
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.custom_minimum_size = Vector2(0, 48)
+	slider.scrollable = false # The mouse wheel scrolls the list, not the value.
+	var value := Label.new()
+	var show := func(v: float):
+		value.text = p_format.call(v) if p_format.is_valid() else ("%.3f" % v if p_step < 0.01 else "%.2f" % v)
+	show.call(slider.value)
+	slider.value_changed.connect(func(v):
+		p_set.call(v)
+		show.call(v))
+	_settings_row(p_title, p_description, slider, value)
+
+
+func _settings_choice(p_title: String, p_description: String, p_options: Array, p_get: Callable, p_set: Callable) -> void:
+	var button := Button.new()
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size = Vector2(170, 48)
+	button.add_theme_font_size_override("font_size", 20)
+	var index := [clampi(int(p_get.call()), 0, p_options.size() - 1)]
+	button.text = p_options[index[0]]
+	button.pressed.connect(func():
+		index[0] = (index[0] + 1) % p_options.size()
+		button.text = p_options[index[0]]
+		p_set.call(index[0]))
+	_settings_row(p_title, p_description, button)
 
 
 # Triangles drawn in a frame (all passes, shadows included), as "850 тыс" or "3.4 млн".
