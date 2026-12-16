@@ -72,5 +72,5 @@ void light() {
 	float lit = smoothstep(0.0, 0.5, (ndl + wrap) / (1.0 + wrap)) * ATTENUATION;
 	DIFFUSE_LIGHT += LIGHT_COLOR / PI * mix(shadow_tint * 0.45, vec3(1.0), lit);
 	float back = pow(clamp(-dot(VIEW, LIGHT), 0.0, 1.0), 4.0);
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * subsurface_color * back * subsurface_strength * 0.6;
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * smoothstep(0.35, 0.9, dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))) * subsurface_color * back * subsurface_strength * 0.6;
 }

@@ -128,8 +128,6 @@ void fragment() {
 		EMISSION = col;
 	} else {
 		ALBEDO = col;
-		float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-		EMISSION = rim_color * col * rim * rim_strength;
 	}
 	ROUGHNESS = 1.0;
 }
@@ -145,6 +143,10 @@ void light() {
 		// контровое солнце: светится кромка кроны (где нормаль смотрит вбок от камеры)
 		float back = pow(clamp(-dot(VIEW, LIGHT), 0.0, 1.0), 2.0);
 		float edge = smoothstep(0.35, 0.95, 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0));
-		DIFFUSE_LIGHT += LIGHT_COLOR / PI * subsurface_color * back * (0.1 + edge * 2.2) * subsurface_strength * v_cloud;
+		// Light shining through leaves: a sun effect (moonlight is too weak to glow through them).
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * smoothstep(0.35, 0.9, dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))) * subsurface_color * back * (0.1 + edge * 2.2) * subsurface_strength * v_cloud;
+		// Bright rim along the crown's silhouette, from the light itself (so it does not glow at night).
+		float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+		DIFFUSE_LIGHT += LIGHT_COLOR * rim_color * rim * rim_strength;
 	}
 }

@@ -30,6 +30,13 @@ uniform bool use_custom_sun = false;
 uniform vec3 custom_sun_direction = vec3(0.0, 1.0, 0.0);
 uniform vec3 custom_sun_radiance = vec3(1.0);
 
+group_uniforms night;
+uniform float night_amount : hint_range(0.0, 1.0) = 0.0; // Set by HikariAtmosphere.
+uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
+uniform vec3 night_zenith : source_color = vec3(0.012, 0.03, 0.1);
+uniform vec3 night_horizon : source_color = vec3(0.05, 0.085, 0.17);
+uniform vec3 moon_color : source_color = vec3(0.75, 0.82, 1.0);
+uniform float star_density : hint_range(0.0, 1.0) = 0.35;
 group_uniforms clouds_light;
 uniform bool clouds_enabled = true;
 uniform float cloud_sun_scale : hint_range(0.0, 8.0) = 1.15; // Brightness of sunlit cloud tops (sun energy 1).
@@ -198,7 +205,9 @@ void sky() {
 		dir = normalize(dir);
 		vec3 sky_color = atmosphere(dir, sun_dir, sun_radiance);
 		vec3 ground_lit = ground_color * sun_radiance * max(sun_dir.y, 0.0) * 0.004 + sky_color * 0.25;
-		COLOR = grade(mix(sky_color, ground_lit, below));
+		vec3 night_sky = mix(night_horizon, night_zenith, sqrt(clamp(dir.y, 0.0, 1.0)));
+		night_sky += moon_color * 0.06 * pow(max(dot(dir, normalize(moon_direction)), 0.0), 8.0); // Glow around the moon.
+		COLOR = grade(mix(sky_color, ground_lit, below)) + mix(night_sky, night_horizon * 0.4, below) * night_amount;
 	} else {
 		// The mobile renderer keeps the reflection cubemap at half luminance (10-bit range); undo that here.
 		COLOR = textureLod(RADIANCE, EYEDIR, 0.0).rgb * 2.0;
@@ -214,9 +223,27 @@ void sky() {
 			vec3 air = exp(-extinction(densities(viewer_height) * vec3(RAYLEIGH_HEIGHT, MIE_HEIGHT, 0.0) / max(EYEDIR.y + 0.05, 0.05)));
 			COLOR += disk * sun_top * sun_disk_strength * air;
 		}
+		if (night_amount > 0.0 && EYEDIR.y > 0.0) {
+			// Stars: one per cell of a grid on the sky, at a random spot, twinkling a little.
+			vec3 d = EYEDIR;
+			vec2 sky_uv = d.xz / (d.y + 1.0) * 90.0;
+			vec2 cell = floor(sky_uv);
+			vec3 h = fract(sin(vec3(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3)), dot(cell, vec2(419.2, 371.9)))) * 43758.5453);
+			float star = step(1.0 - star_density * 0.25, h.z) * smoothstep(0.12, 0.0, length(fract(sky_uv) - h.xy));
+			star *= 0.6 + 0.4 * sin(hikari_sky_time * (1.0 + h.x * 3.0) + h.y * 6.28);
+			COLOR += vec3(0.8, 0.88, 1.0) * star * 2.0 * night_amount * smoothstep(0.0, 0.25, d.y);
+			// The moon: a soft disk with a faint halo.
+			float m = dot(EYEDIR, normalize(moon_direction));
+			COLOR += moon_color * (smoothstep(0.99955, 0.9997, m) * 3.0 + pow(max(m, 0.0), 300.0) * 0.25) * night_amount;
+		}
 		// Sky light from above (blurred cubemap): the shade colour of clouds and mountains.
 		vec3 sky_light = textureLod(RADIANCE, vec3(0.0, 1.0, 0.0), 4.0).rgb * 2.0;
 		vec3 sun_light = sun_top * air_sun * cloud_sun_scale * smoothstep(-0.08, 0.05, sun_dir.y);
+		if (night_amount > 0.0 && sun_dir.y < 0.0) {
+			// At night the moon lights the clouds and the mountains.
+			sun_dir = normalize(moon_direction);
+			sun_light = moon_color * 0.12 * night_amount;
+		}
 		if (clouds_enabled) {
 			vec4 clouds = hikari_clouds(EYEDIR, sun_dir, sun_light, sky_light, hikari_sky_time);
 			COLOR = COLOR * (1.0 - clouds.a) + clouds.rgb;

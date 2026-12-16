@@ -69,9 +69,12 @@ const MIE_EXTINCTION := 4.44e-6 * 0.75
 const MIE_HEIGHT := 1200.0
 
 
+## Moonlight at night (the sun's light takes the moon's place, opposite the sun): strength and colour.
+@export var moon_energy := 0.4
+@export var moon_color := Color(0.62, 0.72, 1.0)
 ## Clouds of the kit sky: how fast they drift (1 = default), and coverage (0: clear, 1: overcast).
 @export_range(0.0, 10.0) var cloud_speed := 1.0
-@export_range(0.0, 1.0) var cloud_coverage := 0.55:
+@export_range(0.0, 1.0) var cloud_coverage := 0.6:
 	set(value):
 		cloud_coverage = value
 		apply()
@@ -149,12 +152,20 @@ func apply() -> void:
 	var noon_transmittance := exp(-(RAYLEIGH_BETA.y * RAYLEIGH_HEIGHT + MIE_EXTINCTION * MIE_HEIGHT))
 	var brightness := clampf(brightest / maxf(noon_transmittance, 1e-4), 0.0, 1.2)
 
+	# Night: the moon rises opposite the sun and lights the world with a cool, dim light (anime nights stay readable).
+	var night := smoothstep(0.02, -0.14, dir.y)
+	var moon_dir := -dir
 	if sun:
-		# The light shines from the sun toward the scene (-Z of its basis points along the light).
-		sun.global_basis = Basis.looking_at(-dir, Vector3.UP if absf(dir.y) < 0.999 else Vector3.FORWARD)
-		sun.light_color = color
-		sun.light_energy = sun_energy * brightness * above
-		sun.visible = above > 0.0
+		# The light shines from the sun (or moon) toward the scene (-Z of its basis points along the light).
+		var light_dir := dir if above > 0.0 else moon_dir
+		sun.global_basis = Basis.looking_at(-light_dir, Vector3.UP if absf(light_dir.y) < 0.999 else Vector3.FORWARD)
+		if above > 0.0:
+			sun.light_color = color
+			sun.light_energy = sun_energy * brightness * above
+		else:
+			sun.light_color = moon_color
+			sun.light_energy = moon_energy * night
+		sun.visible = sun.light_energy > 0.001
 
 	if grade:
 		# Golden hour: the sun between about 0 and 15 degrees above the horizon (and the dusk just after).
@@ -163,7 +174,7 @@ func apply() -> void:
 	if world_environment and world_environment.environment:
 		var env := world_environment.environment
 		var daylight := smoothstep(-0.12, 0.25, dir.y)
-		env.ambient_light_energy = lerpf(0.12, 0.6, daylight)
+		env.ambient_light_energy = lerpf(0.24, 0.6, daylight)
 		env.fog_enabled = haze > 0.0
 		# Haze color from the sky in that direction: blue at noon, golden at sunset, deep blue at dusk.
 		env.fog_aerial_perspective = 1.0
@@ -181,6 +192,8 @@ func apply() -> void:
 			sky_material.set_shader_parameter("use_custom_sun", true)
 			sky_material.set_shader_parameter("custom_sun_direction", dir)
 			sky_material.set_shader_parameter("custom_sun_radiance", Vector3.ONE * sun_energy)
+			sky_material.set_shader_parameter("night_amount", night)
+			sky_material.set_shader_parameter("moon_direction", moon_dir)
 			if sky_material.get_shader_parameter("cloud_noise") == null and ResourceLoader.exists(CLOUD_TEXTURE):
 				sky_material.set_shader_parameter("cloud_noise", load(CLOUD_TEXTURE))
 			sky_material.set_shader_parameter("cloud_coverage", cloud_coverage)

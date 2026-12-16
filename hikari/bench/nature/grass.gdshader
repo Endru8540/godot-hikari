@@ -161,5 +161,6 @@ void light() {
 	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(shadow_level, 1.0, lit) * face;
 	// просвечивание кончиков на контровом свете
 	float back = pow(clamp(-dot(VIEW, LIGHT), 0.0, 1.0), 2.0) * clamp(v_t, 0.0, 1.0) * clamp(v_t, 0.0, 1.0);
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * translucency_color * back * translucency * lit;
+	// Light shining through leaves: a sun effect (moonlight is too weak to glow through them).
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * smoothstep(0.35, 0.9, dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))) * translucency_color * back * translucency * lit;
 }
