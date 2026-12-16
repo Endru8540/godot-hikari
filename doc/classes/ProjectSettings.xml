@@ -3158,6 +3158,9 @@
 		<member name="rendering/hikari/gi/per_vertex" type="bool" setter="" getter="" default="false">
 			Hikari only. Evaluates the probe GI of [code]HikariGI[/code] per vertex instead of per pixel: cheaper on phones, softer on large flat triangles.
 		</member>
+		<member name="rendering/hikari/gi/per_vertex.mobile" type="bool" setter="" getter="" default="true">
+			Mobile override for [member rendering/hikari/gi/per_vertex]. On an Adreno 810 the probe GI costs about 0.6 ms per vertex against about 3 ms per pixel.
+		</member>
 		<member name="rendering/hikari/effects/sun_rays/enabled" type="bool" setter="" getter="" default="false">
 			Hikari only. Light shafts from the sun: the sky around the brightest [DirectionalLight3D] is smeared toward it on the screen, so trees, buildings and characters in front of the sun cut it into rays. Computed at quarter resolution and added before tonemapping. Fades out when the sun is behind the camera.
 		</member>

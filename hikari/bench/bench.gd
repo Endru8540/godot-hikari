@@ -408,6 +408,7 @@ func _apply_stage(p_id: String) -> void:
 			ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.18)
 			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
 		"fx_gi":
+			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", false) # Per pixel here, whatever the platform default.
 			_bake_gi()
 		"fx_gi_vertex":
 			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", true)

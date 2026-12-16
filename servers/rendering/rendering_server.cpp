@@ -3850,6 +3850,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/sun_rays/intensity", PROPERTY_HINT_RANGE, "0,4,0.01"), 0.9);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/sun_rays/length", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.8);
 	GLOBAL_DEF("rendering/hikari/gi/per_vertex", false);
+	GLOBAL_DEF("rendering/hikari/gi/per_vertex.mobile", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_view", PROPERTY_HINT_ENUM, "Disabled,Depth,Normals,Roughness,Hi-Z,Velocity,Ambient Occlusion"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_hiz_level", PROPERTY_HINT_RANGE, "0,7,1"), 0);
 
