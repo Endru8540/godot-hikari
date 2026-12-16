@@ -242,6 +242,7 @@ func _build_streamed_world() -> void:
 	vp.scaling_3d_scale = 0.67
 	for i in characters.size():
 		characters[i].visible = i == 0
+	time_button.text = "Время %02d:%02d" % [int(atmosphere_node.time_of_day), int(fmod(atmosphere_node.time_of_day, 1.0) * 60.0)]
 	world_source = BenchWorld.new()
 	world_node = HikariWorld.new()
 	world_node.source = world_source
@@ -953,6 +954,10 @@ func _toggle_free_camera() -> void:
 	_update_resolution_button()
 	if free_camera:
 		# Start from where the scripted camera is.
+		if world_mode:
+			# Orbit a point on the ground a few metres ahead.
+			var ahead := camera.position - camera.global_basis.z * 8.0
+			orbit_target = Vector3(ahead.x, world_node.height_at_global(ahead) + 1.0, ahead.z)
 		var offset := camera.position - orbit_target
 		orbit_distance = offset.length()
 		orbit_yaw = atan2(offset.x, offset.z)

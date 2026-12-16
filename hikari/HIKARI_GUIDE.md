@@ -121,6 +121,18 @@ Hikari — метод рендера на основе Mobile: тот же бы�
 - Размытие в движении: ~2 мс; по умолчанию выключено.
 - Глубина резкости (CameraAttributesPractical): 5,3 мс — только катсцены.
 
+## 6.1. Открытый мир (HikariWorld)
+
+1. Наследуйте **`HikariWorldSource`**: `build_node(level, index, size)` строит узел в фоновом потоке (уровень 0 —
+   чанк с полной детализацией и мета `hikari_collision` для коллизии; выше — один упрощённый меш на узел),
+   `height_at(x, z)` — высота земли.
+2. Добавьте узел **`HikariWorld`**: `source`, `focus` (игрок или камера), `chunk_size` (64 м), `levels` (5 → узлы до
+   1024 м), `split_factor` (1,6), `view_distance` (4 км), `rebase_distance` (2 км), `max_tasks`, `attach_budget_ms`.
+3. Всё, что живёт в мировых координатах вне `HikariWorld` (игрок, NPC, эффекты), — в группу
+   `hikari_world_shift`, или слушайте сигнал `origin_shifted(offset)`. Абсолютная позиция = глобальная + `origin`.
+4. Дымка для мира: `HikariAtmosphere.haze_distance` 3000–4000 м.
+5. Мерить: бенч с `--world` (APK «Bench Hikari World»): загрузка старта, бег, езда, полёт, телепорт на 12 км.
+
 ## 7. Чек-лист производительности (телефон)
 
 1. Масштаб 3D 0,67 + FSR в одном проходе с тонмаппингом.
