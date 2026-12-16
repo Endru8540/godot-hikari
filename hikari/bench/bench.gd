@@ -147,6 +147,12 @@ var gpu_smoothed := 0.0
 var water_node: HikariWater
 var gi_node: HikariGI
 var grade_node: HikariGrade
+const DYNAMIC_RESOLUTION_MIN := 0.5
+var dynamic_resolution := true
+var dynamic_resolution_max := 0.67
+var _dyn_gpu := 0.0
+var _dyn_peak := 0.0
+var _dyn_time := 0.0
 var dof_attributes: CameraAttributesPractical
 
 var camera: Camera3D
@@ -374,6 +380,8 @@ func _fill_game_settings() -> void:
 	_settings_toggle("Плавные кадры (V-Sync)", "Кадры в такт экрану (на Android — Swappy: ровные 30/40/60/120). Без него FPS выше, но кадры неровные и движение дёргается.",
 			func(): return DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED,
 			func(v): DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if v else (DisplayServer.VSYNC_MAILBOX if OS.get_name() == "Android" else DisplayServer.VSYNC_DISABLED)))
+	_settings_toggle("Динамическое разрешение", "Когда видеокарта не успевает в кадр, 3D-картинка чуть снижает разрешение (TAA и FSR это прячут) и возвращает его, когда запас появился. Убирает провалы FPS в тяжёлых местах.",
+			func(): return dynamic_resolution, _set_dynamic_resolution)
 	_settings_toggle("Показывать FPS", "Строка с FPS, временем GPU и состоянием мира вверху экрана.",
 			func(): return live_label.modulate.a > 0.5, func(v): live_label.modulate.a = 1.0 if v else 0.0)
 	_settings_section("Управление")
@@ -401,6 +409,7 @@ func _apply_quality_preset(p_preset: int) -> void:
 	var row: Array = table[p_preset]
 	_set_screen_scale(row[0])
 	vp.scaling_3d_scale = row[1]
+	dynamic_resolution_max = row[1]
 	sun.directional_shadow_max_distance = row[2]
 	grass_node.configure([2, 2, 3][row[4]], [3, 4, 5][row[4]], row[3])
 	world_node.view_distance = row[5]
@@ -409,6 +418,42 @@ func _apply_quality_preset(p_preset: int) -> void:
 	env.glow_enabled = row[7]
 	ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", row[8])
 	_update_resolution_button()
+
+
+# Dynamic resolution (play and scene viewing; the measured stages keep fixed settings): when the GPU nears the frame
+# budget, the 3D resolution steps down a little (TAA and FSR hide it), and back up when there is room. A frame over
+# budget under V-Sync waits for the next refresh (33 -> 67 ms at 30 FPS), which is the stutter; this keeps the GPU
+# under the budget instead.
+func _update_dynamic_resolution(p_delta: float) -> void:
+	if not dynamic_resolution or not world_mode:
+		return
+	var gpu := RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid)
+	if gpu <= 0.0:
+		return
+	_dyn_gpu = lerpf(_dyn_gpu, gpu, clampf(p_delta * 4.0, 0.0, 1.0))
+	_dyn_peak = maxf(_dyn_peak * exp(-p_delta * 2.0), gpu)
+	_dyn_time += p_delta
+	if _dyn_time < 0.35:
+		return
+	_dyn_time = 0.0
+	var budget := 1000.0 / float(Engine.max_fps if Engine.max_fps > 0 else 30)
+	var target := budget * 0.82
+	var vp := get_viewport()
+	var new_scale := vp.scaling_3d_scale
+	var gpu_load := maxf(_dyn_gpu, _dyn_peak * 0.92)
+	if gpu_load > target:
+		new_scale -= clampf((gpu_load / target - 1.0) * 0.6, 0.02, 0.08)
+	elif gpu_load < target * 0.78:
+		new_scale += 0.02
+	new_scale = clampf(new_scale, DYNAMIC_RESOLUTION_MIN, dynamic_resolution_max)
+	if absf(new_scale - vp.scaling_3d_scale) > 0.001:
+		vp.scaling_3d_scale = new_scale
+
+
+func _set_dynamic_resolution(p_on: bool) -> void:
+	dynamic_resolution = p_on
+	if not p_on:
+		get_viewport().scaling_3d_scale = dynamic_resolution_max
 
 
 func _choose_quality_preset(p_preset: int) -> void:
@@ -865,12 +910,13 @@ func _process(p_delta: float) -> void:
 	_animate(total_time)
 	var script_ms := (Time.get_ticks_usec() - script_begin) / 1000.0
 	if finished:
+		_update_dynamic_resolution(p_delta)
 		live_label.visible = not results_panel.visible
 		if live_label.visible:
 			# GPU time smoothed over about half a second, so a change of a setting reads as a steady number.
 			gpu_smoothed = lerpf(gpu_smoothed, RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid), clampf(p_delta * 4.0, 0.0, 1.0))
-			live_label.text = "FPS %.0f · GPU %.2f мс · полигонов %s (тени %s) · вызовов %d" % [
-				Engine.get_frames_per_second(), gpu_smoothed,
+			live_label.text = "FPS %.0f · GPU %.2f мс · 3D %d%% · полигонов %s (тени %s) · вызовов %d" % [
+				Engine.get_frames_per_second(), gpu_smoothed, roundi(get_viewport().scaling_3d_scale * 100.0),
 				_format_count(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 				_format_count(RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)),
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
@@ -1120,6 +1166,9 @@ func _finish() -> void:
 		play_settings_button.visible = false
 		play_settings_button.pressed.connect(_toggle_settings)
 		buttons.get_parent().add_child(play_settings_button)
+		BenchInput.blockers.clear()
+		BenchInput.blockers.append(play_exit_button)
+		BenchInput.blockers.append(play_settings_button)
 
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
 	var path := "user://hikari_bench_%s_%s.json" % [info["rendering_method"], stamp]

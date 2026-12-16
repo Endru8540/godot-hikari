@@ -17,6 +17,10 @@ const FOLLOW_LAG_VERTICAL := 6.0
 const COLLISION_RETURN_SPEED := 3.5
 const FOV := 62.0
 const FOV_SPRINT_KICK := 7.0
+const ZOOM_MIN := 1.6
+const ZOOM_MAX := 9.0
+const AUTO_FOLLOW_DELAY := 1.0 # Seconds after the last camera touch before the camera helps by itself.
+const AUTO_FOLLOW_RATE := 1.1 # How fast it swings behind a character running across the view.
 
 var target: BenchPlayer
 var world: HikariWorld
@@ -34,6 +38,8 @@ var _pivot := Vector3.ZERO
 var _dist := DISTANCE
 var _fov := FOV
 var _dip := 0.0
+var _since_look := 10.0
+var _zoom := DISTANCE # Distance easing toward the setting (pinch and wheel glide instead of jumping).
 
 
 func _ready() -> void:
@@ -69,6 +75,7 @@ func snap() -> void:
 	yaw = yaw_target
 	pitch = pitch_target
 	_dist = distance
+	_zoom = distance
 
 
 func _on_origin_shifted(p_offset: Vector3) -> void:
@@ -79,7 +86,11 @@ func _on_origin_shifted(p_offset: Vector3) -> void:
 func _process(delta: float) -> void:
 	if target == null:
 		return
+	var zoom := BenchInput.consume_zoom()
+	if zoom != 1.0:
+		distance = clampf(distance * zoom, ZOOM_MIN, ZOOM_MAX)
 	var look := BenchInput.consume_look()
+	_since_look = 0.0 if (look != Vector2.ZERO or BenchInput.look_touching) else _since_look + delta
 	if look != Vector2.ZERO:
 		yaw_target -= look.x
 		pitch_target -= look.y
@@ -95,6 +106,14 @@ func _process(delta: float) -> void:
 		# The bot does not steer the camera: it swings in behind the runner.
 		var behind := rad_to_deg(target._facing)
 		yaw_target = yaw + wrapf(behind - yaw, -180.0, 180.0) * (1.0 - exp(-2.0 * delta))
+	elif _since_look > AUTO_FOLLOW_DELAY and target.horizontal_speed > 1.0:
+		# Running across the view: the camera slowly swings behind (the sideways part of the run turns it, running
+		# toward the camera does not spin it around).
+		var behind := rad_to_deg(target._facing)
+		var diff := wrapf(behind - yaw_target, -180.0, 180.0)
+		var side := absf(sin(deg_to_rad(diff)))
+		var easing := clampf((_since_look - AUTO_FOLLOW_DELAY) * 2.0, 0.0, 1.0)
+		yaw_target += diff * side * easing * (1.0 - exp(-AUTO_FOLLOW_RATE * delta)) * clampf(target.horizontal_speed / 4.0, 0.0, 1.0)
 	pitch_target = clampf(pitch_target, PITCH_MIN, PITCH_MAX)
 	var k := 1.0 - exp(-ROTATION_SMOOTHING * delta)
 	yaw = lerpf(yaw, yaw_target, k)
@@ -113,8 +132,9 @@ func _process(delta: float) -> void:
 	var basis := Basis.from_euler(Vector3(deg_to_rad(pitch), deg_to_rad(yaw), 0.0))
 	global_position = _pivot
 	_spring.global_transform = Transform3D(basis, _pivot)
-	_spring.spring_length = distance
-	var want := clampf(_spring.get_hit_length(), MIN_DISTANCE, distance)
+	_zoom = lerpf(_zoom, distance, 1.0 - exp(-10.0 * delta))
+	_spring.spring_length = _zoom
+	var want := clampf(_spring.get_hit_length(), MIN_DISTANCE, _zoom)
 	_dist = want if want < _dist else move_toward(_dist, want, COLLISION_RETURN_SPEED * delta)
 	var cam_pos := _pivot + basis * Vector3(0, 0, _dist) - Vector3(0, _dip, 0)
 	if world:

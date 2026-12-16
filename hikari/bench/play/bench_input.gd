@@ -25,6 +25,10 @@ static var invert_y := false
 static var vibration := true
 static var sensitivity := 1.0 # Camera turn speed (touch and mouse).
 static var _jump_pressed_usec := -1
+static var zoom_accum := 1.0 # Camera distance factor to apply (pinch, mouse wheel).
+## Interface on top of the play view (exit, settings): touches that land on them are left to them.
+static var blockers: Array[Control] = []
+const DEAD_ZONE := 0.12 # Of the joystick radius: a resting thumb does not creep.
 
 ## Camera turn: degrees per screen height dragged (touch) and per pixel (mouse).
 var touch_deg_per_screen := 230.0
@@ -38,6 +42,8 @@ var _joy_base := Vector2.ZERO
 var _joy_knob := Vector2.ZERO
 var _joy_idle := Vector2.ZERO
 var _mouse_captured := false
+var _cam_positions := {} # Touch index -> last position (pinch).
+var _pinch_spread := 0.0
 
 
 static func press_jump() -> void:
@@ -80,6 +86,12 @@ static func consume_look() -> Vector2:
 	var v := look_accum
 	look_accum = Vector2.ZERO
 	return v
+
+
+static func consume_zoom() -> float:
+	var z := zoom_accum
+	zoom_accum = 1.0
+	return z
 
 
 static func reset() -> void:
@@ -128,16 +140,24 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
+			if _over_blocker(event.position):
+				return # A button of the interface: its press, drag and release are its own.
 			_on_press(event.index, event.position)
+		elif not _roles.has(event.index):
+			return
 		else:
 			_on_release(event.index)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
+		if not _roles.has(event.index):
+			return
 		_on_drag(event.index, event.position, event.relative)
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom_accum *= 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.9
 	elif event is InputEventMouseMotion and _mouse_captured:
 		look_accum += event.relative * mouse_deg_per_px * sensitivity * Vector2(1.0, -1.0 if invert_y else 1.0)
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not DisplayServer.is_touchscreen_available() and not _mouse_captured:
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not DisplayServer.is_touchscreen_available() and not _mouse_captured and not _over_blocker(event.position):
 		_mouse_captured = true
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventKey and not event.echo:
@@ -149,6 +169,13 @@ func _input(event: InputEvent) -> void:
 		elif event.physical_keycode == KEY_ESCAPE and event.pressed and _mouse_captured:
 			_mouse_captured = false
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _over_blocker(p_position: Vector2) -> bool:
+	for control in blockers:
+		if is_instance_valid(control) and control.is_visible_in_tree() and control.get_global_rect().grow(8.0).has_point(p_position):
+			return true
+	return false
 
 
 func _on_press(p_index: int, p_position: Vector2) -> void:
@@ -173,6 +200,8 @@ func _on_press(p_index: int, p_position: Vector2) -> void:
 	else:
 		_roles[p_index] = "cam"
 		_cam_fingers[p_index] = true
+		_cam_positions[p_index] = p_position
+		_pinch_spread = 0.0
 		look_touching = true
 	queue_redraw()
 
@@ -186,9 +215,23 @@ func _on_drag(p_index: int, p_position: Vector2, p_relative: Vector2) -> void:
 			_joy_base = p_position - d.normalized() * joy_radius * 1.35
 			d = p_position - _joy_base
 		_joy_knob = _joy_base + d.limit_length(joy_radius)
-		touch_move = (d / joy_radius).limit_length(1.0)
+		# Dead zone, then the full range: a small push walks, the edge runs.
+		var v := (d / joy_radius).limit_length(1.0)
+		var amount := clampf((v.length() - DEAD_ZONE) / (1.0 - DEAD_ZONE), 0.0, 1.0)
+		touch_move = v.normalized() * amount if v.length() > 0.0 else Vector2.ZERO
 		queue_redraw()
 	elif role == "cam":
+		_cam_positions[p_index] = p_position
+		if _cam_fingers.size() >= 2:
+			# Two fingers on the camera side: pinch to zoom (no turning meanwhile).
+			var fingers := _cam_fingers.keys()
+			var a: Vector2 = _cam_positions.get(fingers[0], p_position)
+			var b: Vector2 = _cam_positions.get(fingers[1], p_position)
+			var spread := a.distance_to(b)
+			if _pinch_spread > 0.0 and spread > 1.0:
+				zoom_accum *= clampf(_pinch_spread / spread, 0.8, 1.25)
+			_pinch_spread = spread
+			return
 		look_accum += p_relative / get_viewport_rect().size.y * touch_deg_per_screen * sensitivity * Vector2(1.0, -1.0 if invert_y else 1.0)
 
 
@@ -202,6 +245,8 @@ func _on_release(p_index: int) -> void:
 		_joy_knob = _joy_idle
 	elif role == "cam":
 		_cam_fingers.erase(p_index)
+		_cam_positions.erase(p_index)
+		_pinch_spread = 0.0
 		look_touching = not _cam_fingers.is_empty()
 	elif buttons.has(role):
 		buttons[role].down = false

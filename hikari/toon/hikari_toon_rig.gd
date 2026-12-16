@@ -30,6 +30,9 @@ const SHADER_DIR := "res://hikari_toon/"
 ## surfaces with one material; joined, the character takes far fewer draw calls and skinning dispatches. Meshes
 ## shared by several characters are merged once.
 @export var merge_surfaces := true
+## Hair, skirt and bust move with the body (Godot's SpringBoneSimulator3D on the VRoid secondary bones: hair joints,
+## J_Sec_*Skirt*, J_Sec_*Bust*), colliding with the head, chest and legs.
+@export var spring_bones := true
 
 static var _converted: Dictionary = {}
 static var _merged: Dictionary = {} # Source mesh and materials -> merged mesh.
@@ -38,6 +41,8 @@ static var _shaders: Dictionary = {}
 var _skeleton: Skeleton3D
 var _head_index := -1
 var _faces: Array[GeometryInstance3D] = []
+var _springs: SpringBoneSimulator3D
+var _last_head := Vector3.INF
 
 
 func _ready() -> void:
@@ -50,7 +55,9 @@ func _ready() -> void:
 			_add_layer(root, 1 << (layer - 1))
 	if _skeleton:
 		_head_index = _skeleton.find_bone(head_bone)
-	set_process(_head_index >= 0 and not _faces.is_empty())
+		if spring_bones:
+			_add_spring_bones()
+	set_process(_head_index >= 0 and (not _faces.is_empty() or _springs != null))
 
 
 func _process(_delta: float) -> void:
@@ -59,10 +66,97 @@ func _process(_delta: float) -> void:
 	var center := head * head_center_offset
 	var forward := basis.z * forward_sign
 	var right := basis.x * forward_sign
+	if _springs:
+		# A teleport or a shift of the world origin: start the hair and skirt over where the body is now, instead of
+		# letting them swing in from kilometres away.
+		if _last_head != Vector3.INF and _last_head.distance_to(center) > 1.5:
+			_springs.reset()
+		_last_head = center
 	for face in _faces:
 		face.set_instance_shader_parameter(&"head_center", center)
 		face.set_instance_shader_parameter(&"head_forward", forward)
 		face.set_instance_shader_parameter(&"head_right", right)
+
+
+# Spring settings per kind of chain: [stiffness, drag, gravity, joint radius]. Hair springs back fast and floats
+# (anime hair keeps its shape), the skirt swings more and falls a little, the bust only follows.
+const SPRING_KINDS := {
+	"hair": [1.6, 0.45, 0.05, 0.02],
+	"skirt": [1.2, 0.35, 0.25, 0.05],
+	"bust": [3.0, 0.6, 0.0, 0.03],
+}
+
+
+func _add_spring_bones() -> void:
+	var chains: Array = [] # [root bone, end bone, kind]
+	for i in _skeleton.get_bone_count():
+		var bone := _skeleton.get_bone_name(i)
+		var parent := _skeleton.get_bone_parent(i)
+		var parent_name := _skeleton.get_bone_name(parent) if parent >= 0 else ""
+		var kind := ""
+		if bone.begins_with("HairJoint") or bone.begins_with("J_Sec_Hair"):
+			kind = "hair"
+		elif bone.contains("Skirt"):
+			kind = "skirt"
+		elif bone.contains("Bust"):
+			kind = "bust"
+		if kind.is_empty() or (kind == "hair" and (parent_name.begins_with("HairJoint") or parent_name.begins_with("J_Sec_Hair"))) \
+				or (kind != "hair" and parent_name.contains(kind.capitalize())) or bone.ends_with("_end"):
+			continue # Not a chain, or not its first bone.
+		# Down the chain to its last bone.
+		var end := i
+		while true:
+			var next := -1
+			for child in _skeleton.get_bone_children(end):
+				next = child
+				break
+			if next < 0:
+				break
+			end = next
+		chains.push_back([bone, _skeleton.get_bone_name(end), kind, end == i or not _skeleton.get_bone_name(end).ends_with("_end")])
+	if chains.is_empty():
+		return
+	_springs = SpringBoneSimulator3D.new()
+	_springs.name = "HikariSpringBones"
+	_springs.setting_count = chains.size()
+	for c in chains.size():
+		var chain: Array = chains[c]
+		var params: Array = SPRING_KINDS[chain[2]]
+		_springs.set_root_bone_name(c, chain[0])
+		_springs.set_end_bone_name(c, chain[1])
+		if chain[3]:
+			# The last joint has no tail bone: give it one, so it swings too.
+			_springs.set_extend_end_bone(c, true)
+			_springs.set_end_bone_length(c, 0.06 if chain[2] == "hair" else 0.08)
+		_springs.set_stiffness(c, params[0])
+		_springs.set_drag(c, params[1])
+		_springs.set_gravity(c, params[2])
+		_springs.set_radius(c, params[3])
+		_springs.set_enable_all_child_collisions(c, true)
+	_skeleton.add_child(_springs)
+	# Colliders: head (hair), chest (hair, bust) and thighs (skirt).
+	var colliders := [
+		["J_Bip_C_Head", Vector3(0.0, 0.075, 0.01), 0.095, 0.0],
+		["J_Bip_C_UpperChest", Vector3(0.0, 0.02, 0.0), 0.1, 0.0],
+		["J_Bip_L_UpperLeg", Vector3(0.0, -0.18, 0.0), 0.075, 0.42],
+		["J_Bip_R_UpperLeg", Vector3(0.0, -0.18, 0.0), 0.075, 0.42],
+	]
+	for entry in colliders:
+		if _skeleton.find_bone(entry[0]) < 0:
+			continue
+		var collider: SpringBoneCollision3D
+		if float(entry[3]) > 0.0:
+			var capsule := SpringBoneCollisionCapsule3D.new()
+			capsule.radius = entry[2]
+			capsule.height = entry[3]
+			collider = capsule
+		else:
+			var sphere := SpringBoneCollisionSphere3D.new()
+			sphere.radius = entry[2]
+			collider = sphere
+		collider.bone_name = entry[0]
+		collider.position_offset = entry[1]
+		_springs.add_child(collider)
 
 
 func _merge(p_instance: MeshInstance3D) -> void:
