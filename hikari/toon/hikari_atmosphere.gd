@@ -75,7 +75,12 @@ func _process(delta: float) -> void:
 
 ## Direction toward the sun (world space) for the current time.
 func sun_direction() -> Vector3:
-	var hour_angle := (time_of_day - 12.0) / 24.0 * TAU
+	return sun_direction_at(time_of_day)
+
+
+## Direction toward the sun (world space) at a time of day, with this sun path (used by HikariGI to bake).
+func sun_direction_at(p_time: float) -> Vector3:
+	var hour_angle := (p_time - 12.0) / 24.0 * TAU
 	var max_elevation := deg_to_rad(noon_elevation)
 	# A tilted circle: up to noon_elevation at noon, as far below at midnight; rises at 6 and sets at 18.
 	var east := Vector3(sin(deg_to_rad(sunrise_direction)), 0.0, cos(deg_to_rad(sunrise_direction)))

@@ -823,6 +823,22 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 		uniforms.push_back(u);
 	}
 	{
+		// Hikari probe GI (black textures and a disabled volume unless a HikariGI node is active).
+		RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_BLACK);
+		for (uint32_t i = 0; i < 3; i++) {
+			RD::Uniform u;
+			u.binding = 28 + i;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(hikari_gi_textures[i].is_valid() ? hikari_gi_textures[i] : black);
+			uniforms.push_back(u);
+		}
+		RD::Uniform u;
+		u.binding = 31;
+		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
+		u.append_id(hikari_gi_params);
+		uniforms.push_back(u);
+	}
+	{
 		// Hikari light bins (an empty header when Hikari is off; the shader only reads them when it is on).
 		RD::Uniform u;
 		u.binding = 26;
@@ -1103,6 +1119,54 @@ void RenderForwardMobile::_pre_opaque_render(RenderDataRD *p_render_data) {
 	}
 }
 
+void RenderForwardMobile::_hikari_gi_update() {
+	// Reads the volume the HikariGI node sets through global shader parameters (a few lookups per frame).
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	static const StringName texture_names[3] = { "hikari_gi_sky", "hikari_gi_bounce_a", "hikari_gi_bounce_b" };
+	static const StringName vector_names[5] = { "hikari_gi_volume", "hikari_gi_volume_size", "hikari_gi_bounce_color", "hikari_gi_keys", "hikari_gi_grid" };
+	float data[HIKARI_GI_PARAMS_FLOATS] = {};
+	bool enabled = hikari;
+	for (uint32_t i = 0; i < 3 && enabled; i++) {
+		Variant value = material_storage->global_shader_parameter_get_value(texture_names[i]);
+		RID texture;
+		if (value.get_type() == Variant::OBJECT) {
+			Ref<Resource> resource = value;
+			if (resource.is_valid()) {
+				texture = resource->get_rid();
+			}
+		} else if (value.get_type() == Variant::RID) {
+			texture = value;
+		}
+		hikari_gi_textures[i] = texture.is_valid() ? texture_storage->texture_get_rd_texture(texture) : RID();
+		enabled = hikari_gi_textures[i].is_valid();
+	}
+	Vector4 v[5];
+	for (uint32_t i = 0; i < 5 && enabled; i++) {
+		Variant value = material_storage->global_shader_parameter_get_value(vector_names[i]);
+		enabled = value.get_type() == Variant::VECTOR4;
+		if (enabled) {
+			v[i] = value;
+		}
+	}
+	enabled = enabled && v[0].w > 0.5f && v[1].x > 0.0f && v[1].y > 0.0f && v[1].z > 0.0f && v[4].z > 0.0f && v[3].w > 0.0f;
+	if (enabled) {
+		const float values[HIKARI_GI_PARAMS_FLOATS] = {
+			v[0].x, v[0].y, v[0].z, 1.0f,
+			1.0f / v[1].x, 1.0f / v[1].y, 1.0f / v[1].z, v[1].w,
+			v[2].x, v[2].y, v[2].z, v[2].w,
+			v[3].x, v[3].y, v[3].z, 1.0f / v[3].w,
+			v[4].x, v[4].y, v[4].z, 0.0f
+		};
+		memcpy(data, values, sizeof(data));
+	} else {
+		for (uint32_t i = 0; i < 3; i++) {
+			hikari_gi_textures[i] = RID();
+		}
+	}
+	RD::get_singleton()->buffer_update(hikari_gi_params, 0, sizeof(data), data);
+}
+
 void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -1130,6 +1194,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	}
 
 	RENDER_TIMESTAMP("Setup 3D Scene");
+	_hikari_gi_update();
 
 	bool has_depth_texture_override = false;
 	bool supports_depth_resolve = RenderingDevice::get_singleton()->has_feature(RD::SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE);
@@ -4229,6 +4294,10 @@ RenderForwardMobile::RenderForwardMobile() {
 		memset(empty_header.ptr(), 0, empty_header.size() * sizeof(uint32_t));
 		hikari_empty_light_bins = RD::get_singleton()->storage_buffer_create(empty_header.size() * sizeof(uint32_t), empty_header.span().reinterpret<uint8_t>());
 	}
+	{
+		float zeros[HIKARI_GI_PARAMS_FLOATS] = {};
+		hikari_gi_params = RD::get_singleton()->uniform_buffer_create(sizeof(zeros), Span<uint8_t>((uint8_t *)zeros, sizeof(zeros)));
+	}
 
 	disable_ubershaders = RD::get_singleton()->get_driver_workarounds().disable_ubershaders;
 	if (disable_ubershaders) {
@@ -4328,6 +4397,9 @@ RenderForwardMobile::~RenderForwardMobile() {
 	}
 	if (hikari_character_shadow.texture.is_valid()) {
 		RD::get_singleton()->free_rid(hikari_character_shadow.texture);
+	}
+	if (hikari_gi_params.is_valid()) {
+		RD::get_singleton()->free_rid(hikari_gi_params);
 	}
 	if (hikari_empty_light_bins.is_valid()) {
 		RD::get_singleton()->free_rid(hikari_empty_light_bins);

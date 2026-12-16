@@ -445,6 +445,11 @@ public:
 	virtual void global_shader_parameter_set(const StringName &p_name, const Variant &p_value) override;
 	virtual void global_shader_parameter_set_override(const StringName &p_name, const Variant &p_value) override;
 	virtual Variant global_shader_parameter_get(const StringName &p_name) const override;
+	// Value of a global shader parameter for the renderer itself (Hikari GI), without the editor-only check.
+	Variant global_shader_parameter_get_value(const StringName &p_name) const {
+		const GlobalShaderUniforms::Variable *v = global_shader_uniforms.variables.getptr(p_name);
+		return v ? v->value : Variant();
+	}
 	virtual RSE::GlobalShaderParameterType global_shader_parameter_get_type(const StringName &p_name) const override;
 	RSE::GlobalShaderParameterType global_shader_parameter_get_type_internal(const StringName &p_name) const;
 

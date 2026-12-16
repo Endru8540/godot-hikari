@@ -50,6 +50,7 @@ const FX_STAGES := [
 	{"id": "fx_atmosphere", "title": "FX-4. (эффекты) атмосфера: небо по физике, дымка с солнцем, низкое солнце", "diagnostic": true},
 	{"id": "fx_sun_rays", "title": "FX-4. (эффекты) лучи солнца", "diagnostic": true},
 	{"id": "fx_post", "title": "FX-6. (эффекты) цветокоррекция, виньетка, зерно", "diagnostic": true},
+	{"id": "fx_gi", "title": "FX-7. (эффекты) GI: пробы света, тень неба и отражённый свет солнца", "diagnostic": true},
 	{"id": "fx_motion_blur", "title": "FX-6. (эффекты) размытие в движении", "diagnostic": true},
 	{"id": "fx_dof", "title": "FX-6. (эффекты) глубина резкости: фон за персонажами размыт", "diagnostic": true},
 ]
@@ -68,6 +69,7 @@ var warmup_sec := WARMUP_SEC
 var measure_sec := MEASURE_SEC
 var stage_index := -1
 var stage_time := 0.0
+var stage_hold := false # The stage waits (no time, no samples), such as while GI bakes.
 var total_time := 0.0
 var samples := {}
 # GPU time per render pass (from the engine's timestamps, only with --gpu-profile on the command line): name -> ns.
@@ -393,6 +395,8 @@ func _apply_stage(p_id: String) -> void:
 				atmosphere_node.grade = grade
 			ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.18)
 			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
+		"fx_gi":
+			_bake_gi()
 		"fx_motion_blur":
 			ProjectSettings.set_setting("rendering/hikari/post/motion_blur", 0.5)
 		"fx_dof":
@@ -425,6 +429,24 @@ func _apply_stage(p_id: String) -> void:
 			get_viewport().scaling_3d_scale = 0.67
 
 
+# Bakes HikariGI over the island and the lake (characters are skipped: they receive it), with the stage on hold.
+func _bake_gi() -> void:
+	stage_hold = true
+	var gi := HikariGI.new()
+	gi.size = Vector3(26.0, 10.0, 26.0)
+	gi.position = Vector3(0.0, 3.0, 0.0)
+	gi.probe_spacing = 1.0
+	gi.rays = 64
+	gi.atmosphere = atmosphere_node
+	gi.sun = sun
+	gi.bake_root = self
+	add_child(gi)
+	var seconds := await gi.bake()
+	print("HIKARI_BENCH gi baked ", gi.data.grid, " in ", seconds, " s")
+	stages[stage_index]["title"] += " (запекание %.1f с)" % seconds
+	stage_hold = false
+
+
 func _process(p_delta: float) -> void:
 	total_time += p_delta
 	# Script time is measured here: Performance.TIME_PROCESS also includes waiting for the GPU on some platforms
@@ -442,6 +464,8 @@ func _process(p_delta: float) -> void:
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
 		return
 
+	if stage_hold:
+		return
 	stage_time += p_delta
 	if stage_time > warmup_sec:
 		samples["frame_ms"].push_back(p_delta * 1000.0)

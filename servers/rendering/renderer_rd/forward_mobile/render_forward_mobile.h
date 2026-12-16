@@ -87,6 +87,12 @@ private:
 	bool hikari_batching = false; // Off with HIKARI_DEBUG_NO_BATCH=1, to measure what batching gains.
 	HikariLightBinner *hikari_light_binner = nullptr;
 	RID hikari_empty_light_bins; // Bound in place of the bins when not running Hikari.
+	// Hikari probe GI: parameters (origin, size, energy) and textures, from the global shader parameters the HikariGI
+	// node sets (hikari_gi_volume, _volume_size, _bounce_color, _keys, _grid and the textures _sky, _bounce_a, _bounce_b).
+	static constexpr uint32_t HIKARI_GI_PARAMS_FLOATS = 20;
+	RID hikari_gi_params;
+	RID hikari_gi_textures[3];
+	void _hikari_gi_update();
 
 	void _hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size);
 
