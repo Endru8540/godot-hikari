@@ -5,8 +5,10 @@ extends Node3D
 # low (grass at eye level of a child). Times from LOOK_TIMES (default 10.5,17.3), shots from LOOK_SHOTS.
 # Saves /tmp/look_<TAG>_<shot>_<time>.png. Run: godot --path hikari/bench res://tests/lookdev.tscn
 
-const SPOT := Vector2(-322.0, 318.0) # Where the character stands (world x, z), on the grass above the lake shore.
-const FACING := Vector3(-0.45, 0.0, -1.0) # Where the character looks (toward the camera of the hero shot).
+# Where the character stands (world x, z), on the grass above the lake shore, and where it looks (toward the camera of
+# the hero shot). LOOK_SPOT="x,z,fx,fz" puts it elsewhere.
+var SPOT := Vector2(-322.0, 318.0)
+var FACING := Vector3(-0.45, 0.0, -1.0)
 # name: [camera offset from the character (in the character's frame: x right, y up, z forward), look-at height, fov]
 const SHOTS := {
 	"hero": [Vector3(0.9, 1.25, 3.4), 1.0, 45.0],
@@ -96,6 +98,10 @@ func _ready() -> void:
 	var player: AnimationPlayer = character.get_meta("animation_player")
 	player.play("ual/Idle")
 
+	if OS.get_environment("LOOK_SPOT") != "":
+		var v := OS.get_environment("LOOK_SPOT").split(",")
+		SPOT = Vector2(float(v[0]), float(v[1]))
+		FACING = Vector3(float(v[2]), 0.0, float(v[3]))
 	var times := (OS.get_environment("LOOK_TIMES") if OS.get_environment("LOOK_TIMES") != "" else "10.5,17.3").split(",")
 	var shots := (OS.get_environment("LOOK_SHOTS") if OS.get_environment("LOOK_SHOTS") != "" else "hero,face,vista,low").split(",")
 	for t in times:

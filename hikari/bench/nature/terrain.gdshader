@@ -15,7 +15,7 @@ group_uniforms grass_layer;
 uniform sampler2D grass_strokes : filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform float strokes_tiling = 0.33;
 uniform float strokes_contrast = 0.9;
-uniform float grass_brightness = 0.92;
+uniform float grass_brightness = 1.0;
 
 group_uniforms earth_layer;
 uniform sampler2D dirt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
