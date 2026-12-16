@@ -443,7 +443,9 @@ func _bake_gi() -> void:
 	add_child(gi)
 	var seconds := await gi.bake()
 	print("HIKARI_BENCH gi baked ", gi.data.grid, " in ", seconds, " s")
-	stages[stage_index]["title"] += " (запекание %.1f с)" % seconds
+	var entry: Dictionary = stages[stage_index].duplicate()
+	entry["title"] += " (запекание %.1f с)" % seconds
+	stages[stage_index] = entry
 	stage_hold = false
 
 
