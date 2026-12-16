@@ -4,6 +4,12 @@
 
 #VERSION_DEFINES
 
+#if defined(MODE_RENDER_MOTION_VECTORS) && !defined(USE_MULTIVIEW) && !defined(MODE_UNSHADED)
+// Hikari FX motion vectors: the pass writes only the motion, so it skips all lighting (shadows, lights, GI,
+// reflections), which the compiler cannot always strip by itself. Discard and alpha clip still run.
+#define MODE_UNSHADED
+#endif
+
 /* Include half precision types. */
 #include "../half_inc.glsl"
 
@@ -929,6 +935,12 @@ void main() {
 #version 450
 
 #VERSION_DEFINES
+
+#if defined(MODE_RENDER_MOTION_VECTORS) && !defined(USE_MULTIVIEW) && !defined(MODE_UNSHADED)
+// Hikari FX motion vectors: the pass writes only the motion, so it skips all lighting (shadows, lights, GI,
+// reflections), which the compiler cannot always strip by itself. Discard and alpha clip still run.
+#define MODE_UNSHADED
+#endif
 
 #define SHADER_IS_SRGB false
 #define SHADER_SPACE_FAR 0.0
