@@ -1,9 +1,9 @@
 // Hikari sky: a physically based atmosphere (Rayleigh and Mie scattering, ozone absorption, after Hillaire 2020 and
 // Bruneton) lit by the first directional light, with a light anime grade (a little more saturation and a cleaner
-// blue). The scattering is integrated at quarter resolution (and for the reflection cubemap only when the sun
-// moves); the full resolution pass only adds the sun disk. Sunsets and dawns come out of the physics.
+// blue). The scattering is integrated only for the reflection cubemap (when the sun moves); the screen reads that
+// cubemap and adds the sun disk. (It used to integrate it again every frame at quarter resolution: 1-1.7 ms on a
+// phone for the same picture.) Sunsets and dawns come out of the physics.
 shader_type sky;
-render_mode use_quarter_res_pass;
 
 uniform float sun_intensity : hint_range(0.0, 100.0) = 20.0; // Sky brightness per unit of sun energy.
 uniform float rayleigh_scale : hint_range(0.0, 4.0) = 1.0; // More: bluer, denser sky.
@@ -121,7 +121,7 @@ void sky() {
 	vec3 sun_dir = use_custom_sun ? normalize(custom_sun_direction) : (LIGHT0_ENABLED ? normalize(LIGHT0_DIRECTION) : vec3(0.0, 1.0, 0.0));
 	vec3 sun_top = use_custom_sun ? custom_sun_radiance : (LIGHT0_ENABLED ? LIGHT0_COLOR * LIGHT0_ENERGY : vec3(0.0));
 	vec3 sun_radiance = sun_top * sun_intensity;
-	if (AT_CUBEMAP_PASS || AT_QUARTER_RES_PASS) {
+	if (AT_CUBEMAP_PASS) {
 		// Below the horizon the world's terrain is drawn; where it is not, continue the horizon (darkening into the
 		// ground color) rather than showing the far ground through kilometers of air.
 		vec3 dir = EYEDIR;
@@ -132,7 +132,8 @@ void sky() {
 		vec3 ground_lit = ground_color * sun_radiance * max(sun_dir.y, 0.0) * 0.004 + sky_color * 0.25;
 		COLOR = grade(mix(sky_color, ground_lit, below));
 	} else {
-		COLOR = QUARTER_RES_COLOR.rgb;
+		// The mobile renderer keeps the reflection cubemap at half luminance (10-bit range); undo that here.
+		COLOR = textureLod(RADIANCE, EYEDIR, 0.0).rgb * 2.0;
 		if (has_sun) {
 			// Sun disk with a soft edge, dimmed by the air in front of it (reddens at sunset with the sky).
 			float angle = acos(clamp(dot(EYEDIR, sun_dir), -1.0, 1.0));

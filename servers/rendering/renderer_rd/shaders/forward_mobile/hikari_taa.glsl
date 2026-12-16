@@ -23,7 +23,7 @@ void main() {
 //    motion (reprojection matrix). The velocity of the closest depth in a 3x3 cross is used, so edges of moving
 //    objects follow the object and not the background behind them.
 //  - History: Catmull-Rom filtered (5 bilinear taps), which keeps it sharp over many frames.
-//  - Clamp: variance clipping in YCoCg against the 3x3 neighborhood of the current frame, so stale history (behind a
+//  - Clamp: variance clipping in YCoCg against the plus-shaped neighborhood of the current frame, so stale history (behind a
 //    moving character, after a light change) is pulled back toward what the frame shows now.
 //  - Blend: about 1/10 of the current frame, more when the pixel moves fast or the history falls off screen. Luma
 //    weighting keeps bright specks from flickering.
@@ -95,25 +95,23 @@ void main() {
 	ivec2 size = ivec2(params.screen_size);
 	ivec2 pos = clamp(ivec2(uv_interp * params.screen_size), ivec2(0), size - 1);
 
-	// Neighborhood of the current frame (3x3), its moments in YCoCg, and the closest depth for the motion lookup.
+	// Neighborhood of the current frame (a plus: center and 4 neighbors), its moments in YCoCg, and the closest depth
+	// for the motion lookup. (A 3x3 box read 4 more color texels per pixel for a hardly different clamp.)
 	vec3 center = texelFetch(current_color, pos, 0).rgb;
 	vec3 m1 = vec3(0.0);
 	vec3 m2 = vec3(0.0);
 	float closest_depth = -1.0;
 	ivec2 closest_pos = pos;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			ivec2 p = clamp(pos + ivec2(x, y), ivec2(0), size - 1);
-			vec3 c = rgb_to_ycocg(texelFetch(current_color, p, 0).rgb);
-			m1 += c;
-			m2 += c * c;
-			if (x == 0 || y == 0) {
-				float d = texelFetch(depth_buffer, p, 0).r; // Reversed: larger is closer.
-				if (d > closest_depth) {
-					closest_depth = d;
-					closest_pos = p;
-				}
-			}
+	const ivec2 offsets[5] = ivec2[](ivec2(0, 0), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+	for (int i = 0; i < 5; i++) {
+		ivec2 p = clamp(pos + offsets[i], ivec2(0), size - 1);
+		vec3 c = rgb_to_ycocg(i == 0 ? center : texelFetch(current_color, p, 0).rgb);
+		m1 += c;
+		m2 += c * c;
+		float d = texelFetch(depth_buffer, p, 0).r; // Reversed: larger is closer.
+		if (d > closest_depth) {
+			closest_depth = d;
+			closest_pos = p;
 		}
 	}
 
@@ -142,8 +140,8 @@ void main() {
 	vec3 history = rgb_to_ycocg(sample_history(history_uv));
 
 	// Variance clipping: clip the history toward the neighborhood mean, inside mean ± 1.25 sigma.
-	vec3 mean = m1 / 9.0;
-	vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
+	vec3 mean = m1 / 5.0;
+	vec3 sigma = sqrt(max(m2 / 5.0 - mean * mean, vec3(0.0)));
 	vec3 box_min = mean - 1.25 * sigma;
 	vec3 box_max = mean + 1.25 * sigma;
 	vec3 to_history = history - mean;

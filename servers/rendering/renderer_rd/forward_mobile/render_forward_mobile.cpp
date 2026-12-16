@@ -1857,7 +1857,15 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				if (rb->get_use_taa()) {
 					RENDER_TIMESTAMP("Hikari TAA");
 					// With motion blur, the blur reads the TAA result and writes the internal texture (no copy).
-					taa_result = hikari_fx->taa_resolve(rb, hikari_fx_depth, rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY), reprojection, jitter, !hikari_motion_blur);
+					// Post processing reads the TAA result directly (no copy into the internal texture), unless an effect
+					// that reads or writes the internal texture runs first (depth of field, auto exposure).
+					const bool post_reads_result = !hikari_motion_blur && rb->get_view_count() == 1 &&
+							!RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes) &&
+							!RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes);
+					taa_result = hikari_fx->taa_resolve(rb, hikari_fx_depth, rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY), reprojection, jitter, !hikari_motion_blur && !post_reads_result);
+					if (post_reads_result) {
+						hikari_post_source = taa_result;
+					}
 				}
 				if (hikari_motion_blur) {
 					RENDER_TIMESTAMP("Hikari Motion Blur");
@@ -1878,6 +1886,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 		RENDER_TIMESTAMP("Tonemap");
 
 		_render_buffers_post_process_and_tonemap(p_render_data, use_msaa);
+		hikari_post_source = RID();
 
 		RD::get_singleton()->draw_command_end_label(); // Post process pass
 	}
@@ -1885,6 +1894,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	if (rb_data.is_valid()) {
 		_disable_clear_request(p_render_data);
 	}
+	hikari_post_source = RID(); // Only for this frame's post processing.
 
 	_render_buffers_debug_draw(p_render_data);
 

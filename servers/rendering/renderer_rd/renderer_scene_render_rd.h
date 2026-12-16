@@ -61,6 +61,9 @@ class RendererSceneRenderRD : public RendererSceneRender, public RenderingShader
 
 protected:
 	RendererRD::ForwardIDStorage *forward_id_storage = nullptr;
+	// Hikari: when valid, post processing (glow, tonemap) reads this instead of the internal color texture. The mobile
+	// renderer points it at the TAA result for the frame, which saves copying that result into the internal texture.
+	RID hikari_post_source;
 	RendererRD::BokehDOF *bokeh_dof = nullptr;
 	RendererRD::CopyEffects *copy_effects = nullptr;
 	RendererRD::DebugEffects *debug_effects = nullptr;
