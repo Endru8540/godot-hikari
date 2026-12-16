@@ -907,6 +907,9 @@ uint32_t RenderForwardMobile::_hikari_fx_get_needs(const RenderDataRD *p_render_
 	if (HikariFX::sun_rays_enabled()) {
 		needs |= HikariFX::NEED_DEPTH;
 	}
+	if (HikariFX::motion_blur_shutter() > 0.0f) {
+		needs |= HikariFX::NEED_DEPTH | HikariFX::NEED_VELOCITY;
+	}
 	return needs;
 }
 
@@ -1760,15 +1763,27 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				}
 			}
 
-			if (hikari_fx_needs && rb->get_use_taa() && hikari_fx_depth.is_valid() && rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
-				RENDER_TIMESTAMP("Hikari TAA");
+			const bool hikari_has_velocity = hikari_fx_needs && hikari_fx_depth.is_valid() && rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY);
+			const bool hikari_motion_blur = hikari_has_velocity && HikariFX::motion_blur_shutter() > 0.0f;
+			if (hikari_has_velocity && (rb->get_use_taa() || hikari_motion_blur)) {
 				// Current clip (without jitter) to the previous clip, both with the same depth correction as rendering.
 				const RenderSceneDataRD *sd = p_render_data->scene_data;
 				Projection correction;
 				correction.set_depth_correction(true);
 				const Projection current_view_projection = correction * sd->cam_projection * Projection(sd->cam_transform.affine_inverse());
 				const Projection previous_view_projection = correction * sd->prev_cam_projection * Projection(sd->prev_cam_transform.affine_inverse());
-				hikari_fx->taa_resolve(rb, hikari_fx_depth, rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY), previous_view_projection * current_view_projection.inverse(), sd->taa_jitter);
+				const Projection reprojection = previous_view_projection * current_view_projection.inverse();
+				const Vector2 jitter = rb->get_use_taa() ? sd->taa_jitter : Vector2();
+				RID taa_result;
+				if (rb->get_use_taa()) {
+					RENDER_TIMESTAMP("Hikari TAA");
+					// With motion blur, the blur reads the TAA result and writes the internal texture (no copy).
+					taa_result = hikari_fx->taa_resolve(rb, hikari_fx_depth, rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY), reprojection, jitter, !hikari_motion_blur);
+				}
+				if (hikari_motion_blur) {
+					RENDER_TIMESTAMP("Hikari Motion Blur");
+					hikari_fx->motion_blur(rb, taa_result, hikari_fx_depth, rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY), reprojection, jitter);
+				}
 			}
 		}
 	}

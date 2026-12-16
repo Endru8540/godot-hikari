@@ -57,6 +57,12 @@ HikariFX::HikariFX() {
 		sun_modes.push_back("\n#define MODE_BLUR\n");
 		sun_modes.push_back("\n#define MODE_APPLY\n");
 		sun_rays_shader.initialize(sun_modes);
+
+		Vector<String> mb_modes;
+		mb_modes.push_back("");
+		motion_blur_shader.initialize(mb_modes);
+		motion_blur_shader_version = motion_blur_shader.version_create();
+		motion_blur_pipeline.setup(motion_blur_shader.version_get_shader(motion_blur_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
 		sun_rays_shader_version = sun_rays_shader.version_create();
 		RD::PipelineColorBlendState add = RD::PipelineColorBlendState::create_blend();
 		add.attachments.write[0].src_color_blend_factor = RD::BLEND_FACTOR_ONE;
@@ -101,6 +107,8 @@ HikariFX::~HikariFX() {
 		sun_rays_pipelines[i].clear();
 	}
 	sun_rays_shader.version_free(sun_rays_shader_version);
+	motion_blur_pipeline.clear();
+	motion_blur_shader.version_free(motion_blur_shader_version);
 	taa_pipeline.clear();
 	taa_shader.version_free(taa_shader_version);
 	debug_pipeline.clear();
@@ -403,8 +411,8 @@ void HikariFX::sun_rays(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth,
 	RD::get_singleton()->draw_command_end_label();
 }
 
-void HikariFX::taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter) {
-	ERR_FAIL_COND(p_render_buffers.is_null() || p_depth.is_null() || p_velocity.is_null());
+RID HikariFX::taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter, bool p_copy_to_internal) {
+	ERR_FAIL_COND_V(p_render_buffers.is_null() || p_depth.is_null() || p_velocity.is_null(), RID());
 
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -459,11 +467,63 @@ void HikariFX::taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_dep
 	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
 	RD::get_singleton()->draw_list_end();
 
-	RendererRD::CopyEffects::get_singleton()->copy_to_fb_rect(result, FramebufferCacheRD::get_singleton()->get_cache(internal), Rect2i(Point2i(), size));
+	if (p_copy_to_internal) {
+		RendererRD::CopyEffects::get_singleton()->copy_to_fb_rect(result, FramebufferCacheRD::get_singleton()->get_cache(internal), Rect2i(Point2i(), size));
+	}
 	RD::get_singleton()->draw_command_end_label();
 
 	data->current = 1 - data->current;
 	data->valid = true;
+	return result;
+}
+
+float HikariFX::motion_blur_shutter() {
+	return GLOBAL_GET_CACHED(float, "rendering/hikari/post/motion_blur");
+}
+
+void HikariFX::motion_blur(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter) {
+	ERR_FAIL_COND(p_render_buffers.is_null() || p_depth.is_null() || p_velocity.is_null());
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	RID internal = p_render_buffers->get_internal_texture();
+	const Size2i size = p_render_buffers->get_internal_size();
+
+	RID source = p_source;
+	if (source.is_null()) {
+		if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, SNAME("motion_blur_source"))) {
+			p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, SNAME("motion_blur_source"), p_render_buffers->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
+		}
+		source = p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, SNAME("motion_blur_source"));
+		RendererRD::CopyEffects::get_singleton()->copy_to_fb_rect(internal, FramebufferCacheRD::get_singleton()->get_cache(source), Rect2i(Point2i(), size));
+	}
+
+	MotionBlurPushConstant push_constant = {};
+	RendererRD::MaterialStorage::store_camera(p_reprojection, push_constant.reprojection);
+	push_constant.screen_size[0] = size.x;
+	push_constant.screen_size[1] = size.y;
+	push_constant.jitter[0] = p_jitter.x;
+	push_constant.jitter[1] = p_jitter.y;
+	push_constant.shutter = CLAMP(motion_blur_shutter(), 0.0f, 1.0f);
+	// Longest blur: 6% of the screen height.
+	push_constant.max_pixels = MAX(8.0f, size.y * 0.06f);
+	push_constant.samples = GLOBAL_GET_CACHED(int, "rendering/hikari/post/motion_blur_samples");
+
+	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear, source }));
+	RD::Uniform u_velocity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest, p_velocity }));
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest, p_depth }));
+	RID shader = motion_blur_shader.version_get_shader(motion_blur_shader_version, 0);
+	RID fb = FramebufferCacheRD::get_singleton()->get_cache(internal);
+
+	RD::get_singleton()->draw_command_begin_label("Hikari Motion Blur");
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, RD::DRAW_IGNORE_COLOR_ALL);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, motion_blur_pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(fb), false, RD::get_singleton()->draw_list_get_current_pass()));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source, u_velocity, u_depth), 0);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(MotionBlurPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
+	RD::get_singleton()->draw_command_end_label();
 }
 
 void HikariFX::debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far) {

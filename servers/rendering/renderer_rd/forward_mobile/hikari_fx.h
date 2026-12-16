@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_fx_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_sun_rays.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_motion_blur.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_hiz.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_taa.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
@@ -123,7 +124,14 @@ public:
 
 	// TAA (Viewport.use_taa): resolves the internal color texture against its history, in place. p_reprojection maps
 	// the current clip position (without jitter) to the previous one; p_jitter is the current jitter in clip units.
-	void taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter);
+	// Returns the TAA result; with p_copy_to_internal false it is not copied into the internal texture (motion blur
+	// then reads it and writes the internal texture itself).
+	RID taa_resolve(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter, bool p_copy_to_internal = true);
+
+	// Motion blur (rendering/hikari/post/motion_blur > 0): reads p_source (the TAA result, or a copy of the internal
+	// texture when p_source is null) and writes the internal texture. Needs NEED_DEPTH | NEED_VELOCITY.
+	static float motion_blur_shutter();
+	void motion_blur(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter);
 
 	// Draws the debug view (if any) over the render target.
 	void debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far);
@@ -217,6 +225,20 @@ private:
 	HikariSunRaysShaderRD sun_rays_shader;
 	RID sun_rays_shader_version;
 	PipelineCacheRD sun_rays_pipelines[SUN_RAYS_MODE_MAX];
+
+	struct MotionBlurPushConstant {
+		float reprojection[16];
+		float screen_size[2];
+		float jitter[2];
+		float shutter;
+		float max_pixels;
+		uint32_t samples;
+		float pad;
+	};
+
+	HikariMotionBlurShaderRD motion_blur_shader;
+	RID motion_blur_shader_version;
+	PipelineCacheRD motion_blur_pipeline;
 
 	HikariTaaShaderRD taa_shader;
 	RID taa_shader_version;

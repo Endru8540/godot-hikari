@@ -3845,6 +3845,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/post/grain", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/post/chromatic_aberration", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
 	GLOBAL_DEF("rendering/hikari/post/single_pass_upscale", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/post/motion_blur", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/post/motion_blur_samples", PROPERTY_HINT_RANGE, "2,32,1"), 8);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/sun_rays/intensity", PROPERTY_HINT_RANGE, "0,4,0.01"), 0.9);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/sun_rays/length", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.8);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/debug_view", PROPERTY_HINT_ENUM, "Disabled,Depth,Normals,Roughness,Hi-Z,Velocity,Ambient Occlusion"), 0);

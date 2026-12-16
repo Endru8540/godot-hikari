@@ -50,6 +50,8 @@ const FX_STAGES := [
 	{"id": "fx_atmosphere", "title": "FX-4. (эффекты) атмосфера: небо по физике, дымка с солнцем, низкое солнце", "diagnostic": true},
 	{"id": "fx_sun_rays", "title": "FX-4. (эффекты) лучи солнца", "diagnostic": true},
 	{"id": "fx_post", "title": "FX-6. (эффекты) цветокоррекция, виньетка, зерно", "diagnostic": true},
+	{"id": "fx_motion_blur", "title": "FX-6. (эффекты) размытие в движении", "diagnostic": true},
+	{"id": "fx_dof", "title": "FX-6. (эффекты) глубина резкости: фон за персонажами размыт", "diagnostic": true},
 ]
 # Shelved effects, only with --fx-shelved: AO did not suit the anime look on the phone (flicker, hard edges) and cost
 # 2.3 ms there. The engine keeps it behind Environment.ssao_enabled, off unless a scene enables it.
@@ -111,8 +113,9 @@ var only_stage := 0 # --stage=N: set up stages 1..N at once and measure only sta
 
 
 func _ready() -> void:
-	# Post effects stay off until the FX-6 stage (the project default has a light vignette).
+	# Post effects stay off until the FX-6 stages (the project default has a light vignette).
 	ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.0)
+	ProjectSettings.set_setting("rendering/hikari/post/motion_blur", 0.0)
 	if OS.get_environment("HIKARI_BENCH_QUICK") == "1" or _bench_args().has("--quick"):
 		warmup_sec = 1.0
 		measure_sec = 2.0
@@ -390,6 +393,16 @@ func _apply_stage(p_id: String) -> void:
 				atmosphere_node.grade = grade
 			ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.18)
 			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
+		"fx_motion_blur":
+			ProjectSettings.set_setting("rendering/hikari/post/motion_blur", 0.5)
+		"fx_dof":
+			# As in a character close-up: the characters sharp, the field behind them soft.
+			var attributes := CameraAttributesPractical.new()
+			attributes.dof_blur_far_enabled = true
+			attributes.dof_blur_far_distance = 10.0
+			attributes.dof_blur_far_transition = 8.0
+			attributes.dof_blur_amount = 0.08
+			camera.attributes = attributes
 		"fx_ao":
 			# Defaults of Environment (radius 1 m, intensity 2); quality from rendering/hikari/effects/ao/quality.
 			env.ssao_enabled = true

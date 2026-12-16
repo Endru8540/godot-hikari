@@ -3143,6 +3143,12 @@
 		<member name="rendering/hikari/post/grain" type="float" setter="" getter="" default="0.0">
 			Hikari only. Animated film grain, strongest in the mid tones. Small values also hide banding in skies and fog. Applied in the tonemap pass.
 		</member>
+		<member name="rendering/hikari/post/motion_blur" type="float" setter="" getter="" default="0.0">
+			Hikari only. Motion blur strength as the fraction of the frame the shutter is open (0: off, 0.5: a film camera's 180 degree shutter). The world blurs when the camera turns, moving characters blur on their own. Uses the velocity buffer and depth; costs about one extra full-screen pass.
+		</member>
+		<member name="rendering/hikari/post/motion_blur_samples" type="int" setter="" getter="" default="8">
+			Hikari only. Samples along the motion of each pixel for [member rendering/hikari/post/motion_blur]. Fewer is cheaper; TAA smooths the steps.
+		</member>
 		<member name="rendering/hikari/post/single_pass_upscale" type="bool" setter="" getter="" default="true">
 			Hikari only, with [constant Viewport.SCALING_3D_MODE_FSR] where the compute FSR is not used (mobile): no separate upscale pass. The tonemap pass writes the output size directly and sharpens on the way (contrast-adaptive sharpening against bilinear neighbors), instead of FSR 1's two passes, which write and read back an intermediate image at the output size. Much cheaper on phones; edges are slightly softer than FSR 1's.
 		</member>
