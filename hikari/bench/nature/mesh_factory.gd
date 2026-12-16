@@ -197,7 +197,7 @@ static func _blob(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, r: fl
 		crown_c: Vector3, crown_r: Vector3, y0: float, h: float, cone: = false) -> void:
 
 	var shape: = Vector3(rng.randf_range(0.8, 1.3), rng.randf_range(0.65, 1.05), rng.randf_range(0.8, 1.3))
-	_core(st, rng, c, shape * r * 0.6, crown_c, crown_r, y0, h, cone)
+	_core(st, rng, c, shape * r * 0.45, crown_c, crown_r, y0, h, cone) # Small: the cards cover it, it only fills gaps.
 	for i in count:
 
 		var d: = Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()

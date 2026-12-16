@@ -40,6 +40,10 @@ func _ready() -> void:
 	if ClassDB.class_has_integer_constant("Environment", "TONE_MAPPER_HIKARI"):
 		env.tonemap_mode = ClassDB.class_get_integer_constant("Environment", "TONE_MAPPER_HIKARI")
 	env.glow_enabled = true
+	env.tonemap_exposure = 1.18 # As in bench.gd world mode.
+	env.glow_intensity = 1.2
+	env.glow_bloom = 0.12
+	env.glow_hdr_threshold = 0.85
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -58,6 +62,13 @@ func _ready() -> void:
 	grade.world_environment = we
 	atmosphere.grade = grade
 	add_child(grade)
+	# Overrides to compare looks: LOOK_ENV="tonemap_exposure=1.1,glow_intensity=1.2", LOOK_GRADE="contrast=0.15".
+	for pair in OS.get_environment("LOOK_ENV").split(",", false):
+		var kv := pair.split("=")
+		env.set(kv[0], float(kv[1]))
+	for pair in OS.get_environment("LOOK_GRADE").split(",", false):
+		var kv := pair.split("=")
+		grade.set(kv[0], float(kv[1]))
 	var vp := get_viewport()
 	vp.use_taa = true
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR

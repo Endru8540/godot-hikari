@@ -14,17 +14,17 @@ extends Node
 		world_environment = value
 		_rebuild()
 ## Raises the blacks (0: pure black). Anime images keep detail in the shadows.
-@export_range(0.0, 0.1, 0.001) var lift := 0.025:
+@export_range(0.0, 0.1, 0.001) var lift := 0.035:
 	set(value):
 		lift = value
 		_rebuild()
 ## Strength of the S-curve.
-@export_range(0.0, 1.0, 0.01) var contrast := 0.22:
+@export_range(0.0, 1.0, 0.01) var contrast := 0.12:
 	set(value):
 		contrast = value
 		_rebuild()
 ## Saturation of all colors (1: unchanged).
-@export_range(0.0, 2.0, 0.01) var saturation := 1.04:
+@export_range(0.0, 2.0, 0.01) var saturation := 1.08:
 	set(value):
 		saturation = value
 		_rebuild()

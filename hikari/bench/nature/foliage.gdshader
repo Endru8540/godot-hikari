@@ -108,8 +108,10 @@ void fragment() {
 	vec4 tex = texture(leaf_texture, UV);
 	// Solid core of a leaf clump: darker (reads as depth), mottled like the leaves around it instead of a flat
 	// smooth patch.
-	float mottle = texture(noise_map, v_local.xy * 0.9 + v_local.zy * 0.55 + v_inst).g;
-	tex = mix(tex, vec4(vec3(0.3 + mottle * 0.3), 1.0), v_core);
+	// The leaf drawing projected across the core, so it reads as dense leaves, not a smooth shell.
+	vec4 leaves = texture(leaf_texture, v_local.xz * 0.55 + v_local.yy * vec2(0.35, -0.2) + v_inst);
+	float tone = mix(0.3, leaves.r * 0.85, leaves.a);
+	tex = mix(tex, vec4(vec3(tone), 1.0), v_core);
 	if (v_fade < dither(FRAGCOORD.xy)) {
 		discard;
 	}

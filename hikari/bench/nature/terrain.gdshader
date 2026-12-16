@@ -6,7 +6,7 @@
 //  Anime light as in the reference project: soft terminator, cool shadows, warm light, drifting cloud shadows.
 // =============================================================================
 shader_type spatial;
-render_mode cull_disabled, specular_disabled;
+render_mode cull_back, specular_disabled;
 
 // Floating origin (HikariWorld): absolute position of the scene origin, so patterns do not jump when it moves.
 global uniform vec3 hikari_world_origin;

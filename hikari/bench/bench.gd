@@ -270,6 +270,11 @@ func _build_streamed_world() -> void:
 	atmosphere_node.grade = grade_node
 	add_child(grade_node)
 	ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.15)
+	# High-key anime exposure with a soft wide bloom (G-7: Genshin-like airy light; shadows stay lifted).
+	env.tonemap_exposure = 1.18
+	env.glow_intensity = 1.2
+	env.glow_bloom = 0.12
+	env.glow_hdr_threshold = 0.85
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 120.0
 	var vp := get_viewport()
