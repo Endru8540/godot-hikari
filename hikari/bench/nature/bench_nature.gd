@@ -16,6 +16,7 @@ var materials := {}
 var meshes := {} # kind -> ArrayMesh with its materials (full detail)
 var impostor_meshes := {}
 var impostor_materials := {}
+var shadow_materials := {} # Impostors that only cast shadows (for the full trees, see add_full).
 var trunk_shape: CylinderShape3D
 var rock_shapes := {}
 
@@ -87,6 +88,11 @@ func _init() -> void:
 		m.set_shader_parameter("lod_start", IMPOSTOR_START)
 		m.set_shader_parameter("max_distance", 6000.0)
 		impostor_materials[kind] = m
+		var sm := m.duplicate() as ShaderMaterial
+		sm.set_shader_parameter("lod_start", 0.0)
+		sm.set_shader_parameter("lod_fade", 0.1)
+		sm.set_shader_parameter("max_distance", 1.0e6)
+		shadow_materials[kind] = sm
 	trunk_shape = CylinderShape3D.new()
 	trunk_shape.radius = 0.3
 	trunk_shape.height = 4.0
@@ -139,6 +145,15 @@ func add_full(p_root: Node3D, p_objects: Dictionary, p_origin: Vector3, r_collid
 			# Culled per chunk (from its centre): the full trees' own fade (per tree, in the shader) must finish first.
 			near.visibility_range_end = FOLIAGE_END + 60.0
 			p_root.add_child(_impostors(kind, list, p_origin, 1.0, 1))
+			# Shadows: one quad per tree turned to the sun (its silhouette) instead of hundreds of leaf cards in
+			# every cascade; the leaf cards were most of the shadow cost.
+			near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var shadow := _multimesh(impostor_meshes[kind], _buffer(list, p_origin), shadow_materials[kind])
+			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			shadow.visibility_range_end = 200.0
+			p_root.add_child(shadow)
+		elif kind == "bush":
+			near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # Small, and all leaf cards.
 		p_root.add_child(near)
 		for o: Array in list:
 			var at: Vector3 = (o[0] as Vector3) - p_origin

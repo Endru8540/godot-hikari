@@ -3,19 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ct0w6s4fnb03k"
-path="res://.godot/imported/stone_albedo.png-3e2dd5b8d5a3e84a01e42c8d8e646380.ctex"
+path.s3tc="res://.godot/imported/stone_albedo.png-3e2dd5b8d5a3e84a01e42c8d8e646380.s3tc.ctex"
+path.etc2="res://.godot/imported/stone_albedo.png-3e2dd5b8d5a3e84a01e42c8d8e646380.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://nature/stone_albedo.png"
-dest_files=["res://.godot/imported/stone_albedo.png-3e2dd5b8d5a3e84a01e42c8d8e646380.ctex"]
+dest_files=["res://.godot/imported/stone_albedo.png-3e2dd5b8d5a3e84a01e42c8d8e646380.s3tc.ctex", "res://.godot/imported/stone_albedo.png-3e2dd5b8d5a3e84a01e42c8d8e646380.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
@@ -24,7 +26,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

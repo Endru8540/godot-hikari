@@ -72,7 +72,17 @@ const WORLD_STAGES := [
 	{"id": "world_ride", "title": "W-1. Мир: езда, 22 м/с", "diagnostic": false},
 	{"id": "world_fly", "title": "W-1. Мир: полёт над лесами и горами, 70 м/с, 120 м", "diagnostic": false},
 	{"id": "world_far", "title": "W-1. Мир: телепорт на 12 км (сдвиг начала координат), персонаж бежит", "diagnostic": false},
+	# W-2 breakdown: one fixed view, one thing switched off per stage; the difference to the first is its cost.
+	{"id": "world_diag_base", "title": "W-2 разбор. Луг у леса, всё включено", "diagnostic": true},
+	{"id": "world_diag_no_grass", "title": "W-2 разбор. …без травы и цветов", "diagnostic": true},
+	{"id": "world_diag_no_plants", "title": "W-2 разбор. …без деревьев, кустов и камней", "diagnostic": true},
+	{"id": "world_diag_no_shadows", "title": "W-2 разбор. …без теней солнца", "diagnostic": true},
+	{"id": "world_diag_plain_ground", "title": "W-2 разбор. …земля без текстур (цвет вершин)", "diagnostic": true},
+	{"id": "world_diag_fly", "title": "W-2 разбор. Вид сверху (120 м), всё включено", "diagnostic": true},
+	{"id": "world_diag_fly_no_plants", "title": "W-2 разбор. Вид сверху без деревьев", "diagnostic": true},
+	{"id": "world_diag_fly_plain_ground", "title": "W-2 разбор. Вид сверху, земля без текстур", "diagnostic": true},
 ]
+const WORLD_DIAG_SPOT := Vector3(150.0, 0.0, 430.0) # A meadow at the edge of a forest, path and rocks in view.
 const WORLD_START := Vector3(40.0, 0.0, 40.0) # Absolute start of the paths.
 var world_mode := false
 var world_node: HikariWorld
@@ -95,6 +105,7 @@ var play_mode := false # After the run: the user plays.
 var play_button: Button
 var play_exit_button: Button
 var bot_jump_tick := 0
+var terrain_shader: Shader # The textured terrain shader, while a breakdown stage shows plain ground.
 var animate_face := true
 var animate_bones := true
 var warmup_sec := WARMUP_SEC
@@ -237,6 +248,7 @@ func _build_streamed_world() -> void:
 	atmosphere_node.time_of_day = 10.5
 	atmosphere_node.haze = 1.0
 	atmosphere_node.haze_distance = 3500.0 # Kilometres of view: the horizon softens, the land keeps its colour.
+	atmosphere_node.haze_floor = -80.0 # Under the lowest valley (they filled with fog at 0).
 	add_child(atmosphere_node)
 	grade_node = HikariGrade.new()
 	grade_node.world_environment = world_env_node
@@ -309,7 +321,7 @@ func _player_stage(p_start: Vector3) -> void:
 # The bot: runs along a slowly winding line, sprints now and then, jumps every few seconds (the real controller,
 # physics, animations and grass, as a player would drive them).
 func _drive_bot() -> void:
-	if world_wait_settled or stage_index < 0 or stages[stage_index]["id"] == "world_load":
+	if world_wait_settled or stage_index < 0 or stages[stage_index]["id"] == "world_load" or stages[stage_index]["id"].begins_with("world_diag"):
 		BenchInput.bot_move = Vector2.ZERO
 		BenchInput.bot_sprint = false
 		return
@@ -325,6 +337,31 @@ func _drive_bot() -> void:
 		BenchInput.press_jump()
 	elif BenchInput.jump_held and fmod(t, 5.0) > 0.3:
 		BenchInput.release_jump()
+
+
+# Breakdown stages: everything back on before switching off the next thing.
+func _diag_reset() -> void:
+	grass_node.visible = grass_node.density > 0.0
+	_set_plants_visible(true)
+	sun.shadow_enabled = true
+	_set_plain_ground(false)
+
+
+func _set_plants_visible(p_visible: bool) -> void:
+	for node in world_node.find_children("*", "MultiMeshInstance3D", true, false):
+		(node as Node3D).visible = p_visible
+
+
+func _set_plain_ground(p_plain: bool) -> void:
+	var material: ShaderMaterial = world_source.nature.materials.terrain
+	if terrain_shader == null:
+		terrain_shader = material.shader
+	if p_plain:
+		var plain := Shader.new()
+		plain.code = "shader_type spatial;\nrender_mode cull_disabled, specular_disabled;\nvoid fragment() { ALBEDO = pow(COLOR.rgb, vec3(2.2)); ROUGHNESS = 1.0; }\n"
+		material.shader = plain
+	else:
+		material.shader = terrain_shader
 
 
 # After the run: walk around the world yourself (joystick and buttons on a phone; WASD, Space, Shift, mouse on a PC).
@@ -626,6 +663,37 @@ func _apply_stage(p_id: String) -> void:
 			_player_stage(WORLD_START + Vector3(12000.0, 0.0, 3000.0))
 			world_wait_time = 0.0
 			world_wait_settled = true
+		"world_diag_base":
+			_diag_reset()
+			_player_stage(WORLD_DIAG_SPOT)
+			player_rig.yaw_target = -150.0 # Towards the forest and the path.
+			player_rig.snap()
+			world_wait_time = 0.0
+			world_wait_settled = true
+		"world_diag_no_grass":
+			_diag_reset()
+			grass_node.visible = false
+		"world_diag_no_plants":
+			_diag_reset()
+			_set_plants_visible(false)
+		"world_diag_no_shadows":
+			_diag_reset()
+			sun.shadow_enabled = false
+		"world_diag_plain_ground":
+			_diag_reset()
+			_set_plain_ground(true)
+		"world_diag_fly":
+			_diag_reset()
+			_set_player_active(false)
+			_world_path(WORLD_START + Vector3(0, 0, -900), 0.0, 120.0, -0.28)
+			world_wait_time = 0.0
+			world_wait_settled = true
+		"world_diag_fly_no_plants":
+			_diag_reset()
+			_set_plants_visible(false)
+		"world_diag_fly_plain_ground":
+			_diag_reset()
+			_set_plain_ground(true)
 		"fx_gi":
 			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", false) # Per pixel here, whatever the platform default.
 			_bake_gi()

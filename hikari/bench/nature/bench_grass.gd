@@ -57,6 +57,7 @@ func _init() -> void:
 		materials[kind].set_shader_parameter("root_color", Color(0.13, 0.3, 0.13))
 		materials[kind].set_shader_parameter("tip_color", Color(0.4, 0.62, 0.22))
 		materials[kind].set_shader_parameter("tip_color_alt", Color(0.66, 0.7, 0.3))
+	materials.flowers.set_shader_parameter("size", 0.7) # Smaller than in the source project: big ones read as toys.
 	materials.spikes.set_shader_parameter("mask_channel", 3)
 	materials.spikes.set_shader_parameter("mask_threshold", 0.5)
 	materials.spikes.set_shader_parameter("mask_gain", 1.0)
@@ -69,7 +70,7 @@ func _init() -> void:
 	materials.dandelions.set_shader_parameter("near_fade_end", 3.5)
 	_mm.grass = _make_multimesh(MeshFactory.grass_clump(8, 2, 0.22, 0.5, 7), 3.0, 101)
 	_mm.grass_far = _make_multimesh(MeshFactory.grass_clump(7, 1, 0.3, 0.5, 9), 1.1, 202)
-	_mm.flowers = _make_multimesh(MeshFactory.flower(), 0.8, 303, "flowers")
+	_mm.flowers = _make_multimesh(MeshFactory.flower(), 0.6, 303, "flowers")
 	_mm.spikes = _make_multimesh(MeshFactory.spike(), 0.08, 404, "spikes")
 	_mm.dandelions = _make_multimesh(MeshFactory.dandelion(), 0.4, 505, "spikes", Color(1.0, 0.98, 0.86))
 

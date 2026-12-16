@@ -81,6 +81,7 @@ varying float v_t;
 varying float v_rand;
 varying vec2 v_root;
 varying vec3 v_base;
+varying float v_wave; // Wind wave crest: the grass bends and catches the light, so waves read across the field.
 
 vec2 map_uv(vec2 xz) {
 	return (xz - map_origin) / map_world_size * ((map_resolution - 1.0) / map_resolution) + 0.5 / map_resolution;
@@ -113,6 +114,7 @@ void vertex() {
 	float phase = dot(root.xz + hikari_world_origin.xz, wd) * wind_wave_scale - TIME * wind_speed;
 	float gust = textureLod(noise_map, (root.xz + hikari_world_origin.xz) * 0.02 - wd * TIME * 0.04, 0.0).r;
 	float sway = (sin(phase) * 0.5 + 0.5) * 0.7 + gust * gust_strength;
+	v_wave = sway;
 	vec3 bend = vec3(wd.x, 0.0, wd.y) * sway * wind_strength * t * t;
 	bend.y -= length(bend) * 0.35;
 
@@ -147,6 +149,8 @@ void fragment() {
 	base_tip *= 1.0 + (v_rand - 0.5) * color_variation;
 	vec3 root = mix(v_base * (1.0 - root_darken), root_color, 0.25);
 	vec3 col = mix(root, base_tip, pow(clamp(v_t, 0.0, 1.0), 0.75));
+	// Sheen on the crests of the wind waves (bent blades show their lit side).
+	col *= 1.0 + smoothstep(0.55, 1.1, v_wave) * 0.28 * clamp(v_t, 0.0, 1.0);
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 }

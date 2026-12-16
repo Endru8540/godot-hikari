@@ -55,6 +55,12 @@ extends Node
 	set(value):
 		haze_distance = value
 		apply()
+## Height (metres) below which the haze thickens (low mist in hollows). Put it under the lowest ground of a world,
+## or valleys fill with fog.
+@export var haze_floor := 0.0:
+	set(value):
+		haze_floor = value
+		apply()
 
 # Same atmosphere as hikari_sky.gdshader (sea level): extinction per meter of air, and scale heights.
 const RAYLEIGH_BETA := Vector3(5.802e-6, 13.558e-6, 33.1e-6)
@@ -138,6 +144,7 @@ func apply() -> void:
 		var mist := exp(-pow((time_of_day - 6.5) / 1.5, 2.0))
 		env.fog_density = 4.0 / maxf(haze_distance, 1.0) * haze * (1.0 + 1.0 * mist)
 		env.fog_height_density = 0.08
+		env.fog_height = haze_floor
 		# The sky itself is only lightly fogged (it would turn into a white glare around the sun).
 		env.fog_sky_affect = 0.12
 		var sky_material := env.sky.sky_material as ShaderMaterial if env.sky else null

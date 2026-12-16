@@ -27,12 +27,12 @@ uniform float edge_noise = 0.45;
 uniform float edge_softness = 0.12;
 
 group_uniforms sand_layer;
-uniform sampler2D sand_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
+uniform sampler2D sand_albedo : source_color, filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform float sand_tiling = 0.25;
 uniform float sand_normal_strength = 0.6;
 
 group_uniforms rock_layer;
-uniform sampler2D stone_albedo : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
+uniform sampler2D stone_albedo : filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform sampler2D stone_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform vec3 rock_color : source_color = vec3(0.66, 0.65, 0.62);
 uniform vec3 rock_dark : source_color = vec3(0.42, 0.44, 0.48);
@@ -77,48 +77,61 @@ void fragment() {
 	vec3 wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 a = v_world + hikari_world_origin; // Absolute: the patterns stay put when the origin moves.
 	float dist = length(VERTEX);
+	// Fine detail (strokes, normal maps) only near the camera; far away the mipmapped colours are enough.
 	float detail = 1.0 - smoothstep(detail_distance * 0.6, detail_distance, dist);
 	vec4 nz = texture(noise_map, a.xz / 24.0);
 	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
 		texture(noise_map, a.xz / cloud_shadow_scale + TIME * cloud_shadow_speed).r) * cloud_shadow_strength;
 
 	vec3 base = pow(COLOR.rgb, vec3(2.2)); // The vertex colour is sRGB.
-	// Grass: the vertex colour, painted strokes on top (fading out with distance).
-	float strokes = texture(grass_strokes, a.xz * strokes_tiling).r;
-	// Large soft variation (sunny and lusher patches), seen from afar too, then the strokes up close.
-	float macro = texture(noise_map, a.xz / 140.0).g * 0.6 + texture(noise_map, a.xz / 37.0).b * 0.4;
+	// Large soft variation (sunny and lusher patches), seen from afar too.
+	float macro = texture(noise_map, a.xz / 140.0).g * 0.6 + nz.b * 0.4;
 	base *= 0.86 + macro * 0.28;
-	vec3 col = base * grass_brightness * (1.0 + (strokes - 0.45) * 0.9 * strokes_contrast * detail);
+	vec3 col = base * grass_brightness;
+	if (detail > 0.0) {
+		// Painted grass strokes up close.
+		float strokes = texture(grass_strokes, a.xz * strokes_tiling).r;
+		col *= 1.0 + (strokes - 0.45) * 0.9 * strokes_contrast * detail;
+	}
 	vec3 n_pert = vec3(0.0);
 
-	// Earth: forest floor and worn patches, ragged edge through slightly worn grass.
+	// Earth: paths and forest floor, ragged edge through slightly worn grass.
 	if (v_weights.r > 0.02) {
 		vec3 da = texture(dirt_albedo, a.xz * dirt_tiling).rgb * dirt_tint;
 		float wd = blend_edge(v_weights.r, nz.a, da.r);
 		col = mix(col, mix(base * 0.95, da, 0.45), smoothstep(0.0, 0.5, wd) * 0.5);
 		col = mix(col, da, wd);
-		vec2 nn = texture(ground_normal, a.xz * dirt_tiling).rg * 2.0 - 1.0;
-		n_pert += vec3(nn.x, 0.0, nn.y) * dirt_normal_strength * wd * detail;
+		if (detail > 0.0) {
+			vec2 nn = texture(ground_normal, a.xz * dirt_tiling).rg * 2.0 - 1.0;
+			n_pert += vec3(nn.x, 0.0, nn.y) * dirt_normal_strength * wd * detail;
+		}
 	}
 	// Sand.
 	if (v_weights.b > 0.02) {
 		vec3 sa = texture(sand_albedo, a.xz * sand_tiling).rgb;
 		float ws = blend_edge(v_weights.b, nz.g, sa.r);
 		col = mix(col, sa, ws);
-		vec2 nn = texture(ground_normal, a.xz * sand_tiling).ba * 2.0 - 1.0;
-		n_pert += vec3(nn.x, 0.0, nn.y) * sand_normal_strength * ws * detail;
+		if (detail > 0.0) {
+			vec2 nn = texture(ground_normal, a.xz * sand_tiling).ba * 2.0 - 1.0;
+			n_pert += vec3(nn.x, 0.0, nn.y) * sand_normal_strength * ws * detail;
+		}
 	}
-	// Rock on slopes: triplanar.
+	// Rock on slopes: biplanar (the top plane and the steeper of the two side planes), 2 samples instead of 3.
 	if (v_weights.g > 0.02) {
-		vec3 bw = pow(abs(wn), vec3(4.0));
-		bw /= (bw.x + bw.y + bw.z);
 		vec3 tp = a * rock_tiling;
-		float s = texture(stone_albedo, tp.zy).r * bw.x + texture(stone_albedo, tp.xz).r * bw.y + texture(stone_albedo, tp.xy).r * bw.z;
+		bool side_x = abs(wn.x) > abs(wn.z);
+		vec2 side_uv = side_x ? tp.zy : tp.xy;
+		float side_w = pow(side_x ? abs(wn.x) : abs(wn.z), 4.0);
+		float top_w = pow(abs(wn.y), 4.0);
+		float sum_w = side_w + top_w + 1e-4;
+		float s = (texture(stone_albedo, side_uv).r * side_w + texture(stone_albedo, tp.xz).r * top_w) / sum_w;
 		vec3 rc = mix(rock_dark, rock_color, smoothstep(0.35, 0.75, s));
 		float wr = blend_edge(v_weights.g, nz.b, s);
 		col = mix(col, rc, wr);
-		vec3 tn = (texture(stone_normal, tp.zy).rgb * bw.x + texture(stone_normal, tp.xz).rgb * bw.y + texture(stone_normal, tp.xy).rgb * bw.z) * 2.0 - 1.0;
-		n_pert += vec3(tn.x, 0.0, tn.y) * rock_normal_strength * wr * detail;
+		if (detail > 0.0) {
+			vec3 tn = (texture(stone_normal, side_uv).rgb * side_w + texture(stone_normal, tp.xz).rgb * top_w) / sum_w * 2.0 - 1.0;
+			n_pert += vec3(tn.x, 0.0, tn.y) * rock_normal_strength * wr * detail;
+		}
 	}
 	// Snow on peaks, settling on the flatter parts.
 	if (v_weights.a > 0.02) {

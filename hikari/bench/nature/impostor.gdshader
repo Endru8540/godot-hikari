@@ -37,6 +37,10 @@ void vertex() {
 	float sc = length(MODEL_MATRIX[1].xyz);
 	vec3 to_cam = CAMERA_POSITION_WORLD - origin;
 	float dist = length(to_cam);
+	if (PROJECTION_MATRIX[3][3] != 0.0) {
+		// Orthographic (the sun's shadow map): face the light itself, so the tree's shadow is its silhouette.
+		to_cam = INV_VIEW_MATRIX[2].xyz;
+	}
 	to_cam.y = 0.0;
 	to_cam = normalize(to_cam + vec3(1e-4, 0.0, 0.0));
 	vec3 right = vec3(to_cam.z, 0.0, -to_cam.x);
