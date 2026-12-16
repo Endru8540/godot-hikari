@@ -3597,7 +3597,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			for (uint64_t i = 0; i < scene_cull_result.mesh_instances.size(); i++) {
 				RSG::mesh_storage->mesh_instance_check_for_update(scene_cull_result.mesh_instances[i]);
 			}
+			RENDER_TIMESTAMP("Skinning and Blend Shapes");
 			RSG::mesh_storage->update_mesh_instances();
+			RENDER_TIMESTAMP("Setup Shadows (cull)");
 		}
 	}
 

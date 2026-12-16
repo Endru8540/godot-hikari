@@ -1000,6 +1000,9 @@ func _fill_settings() -> void:
 			func(): return sun.shadow_enabled, func(v): sun.shadow_enabled = v)
 	_settings_slider("Дальность теней", "Дальше этого теней нет: меньше — дешевле и чётче вблизи.", 20.0, 200.0, 5.0,
 			func(): return sun.directional_shadow_max_distance, func(v): sun.directional_shadow_max_distance = v, func(v): return "%d м" % v)
+	_settings_choice("Кэш дальних теней", "Два дальних каскада солнца перерисовываются раз в N кадров и переиспользуются, пока покрывают вид. Статичные тени те же; движущееся вдали обновляет тень реже.", ["Выкл", "Каждые 2 кадра", "Каждые 3 кадра", "Каждые 4 кадра"],
+			func(): return clampi(int(ProjectSettings.get_setting("rendering/hikari/shadows/far_cascade_update_interval", 1)) - 1, 0, 3),
+			func(v): ProjectSettings.set_setting("rendering/hikari/shadows/far_cascade_update_interval", v + 1))
 	_settings_toggle("192 источника света", "Точечные и прожекторные источники сцены (8 из них с тенями).",
 			func(): return lights[0].visible if not lights.is_empty() else false, _set_lights)
 	_settings_toggle("Свечение (Glow)", "Ореол вокруг ярких мест: солнце, блики воды, яркое небо.",
