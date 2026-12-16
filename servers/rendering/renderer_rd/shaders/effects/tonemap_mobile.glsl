@@ -99,7 +99,8 @@ layout(push_constant, std430) uniform Params {
 	float hikari_grain;
 	float hikari_chromatic;
 	float hikari_seed;
-	float pad[3];
+	float hikari_sharpen;
+	float pad[2];
 }
 params;
 
@@ -773,6 +774,27 @@ void main() {
 	vec4 color = textureLod(source_color, vec3(uv_interp, ViewIndex), 0.0f);
 #else
 	vec4 color = textureLod(source_color, uv_interp, 0.0f);
+	if (params.hikari_sharpen > 0.0) {
+		// Upscale and sharpen in this pass (no separate pass at the output size): contrast-adaptive sharpening
+		// (the idea of AMD CAS) against four bilinear neighbors one source pixel away, on values compressed by
+		// x / (1 + x) so bright highlights do not ring.
+		vec2 o = params.src_pixel_size;
+		vec3 c0 = color.rgb / (1.0 + color.rgb);
+		vec3 n = textureLod(source_color, uv_interp + vec2(0.0, -o.y), 0.0f).rgb;
+		vec3 s = textureLod(source_color, uv_interp + vec2(0.0, o.y), 0.0f).rgb;
+		vec3 w = textureLod(source_color, uv_interp + vec2(-o.x, 0.0), 0.0f).rgb;
+		vec3 e = textureLod(source_color, uv_interp + vec2(o.x, 0.0), 0.0f).rgb;
+		n /= 1.0 + n;
+		s /= 1.0 + s;
+		w /= 1.0 + w;
+		e /= 1.0 + e;
+		vec3 mn = min(c0, min(min(n, s), min(w, e)));
+		vec3 mx = max(c0, max(max(n, s), max(w, e)));
+		vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+		vec3 weight = -amp * mix(0.125, 0.2, params.hikari_sharpen);
+		vec3 r = clamp((c0 + weight * (n + s + w + e)) / (1.0 + 4.0 * weight), 0.0, 0.999);
+		color.rgb = r / (1.0 - r);
+	}
 	if (params.hikari_chromatic > 0.0) {
 		// Red and blue focus slightly apart toward the edges of the frame.
 		vec2 offset = (uv_interp - 0.5) * params.hikari_chromatic * 0.012;

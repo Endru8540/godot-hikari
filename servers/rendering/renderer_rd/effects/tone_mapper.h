@@ -145,7 +145,8 @@ private:
 		float hikari_grain; //  4 - 76
 		float hikari_chromatic; //  4 - 80
 		float hikari_seed; //  4 - 84
-		float pad[3]; //  12 - 96
+		float hikari_sharpen; //  4 - 88
+		float pad[2]; //  8 - 96
 	};
 
 	/* tonemap actually writes to a framebuffer, which is
@@ -176,6 +177,7 @@ public:
 		float hikari_grain = 0.0f;
 		float hikari_chromatic = 0.0f;
 		float hikari_seed = 0.0f;
+		float hikari_sharpen = 0.0f; // Mobile tonemap only: contrast-adaptive sharpening while upscaling.
 
 		bool use_glow = false;
 		RSE::EnvironmentGlowBlendMode glow_mode = RSE::ENV_GLOW_BLEND_MODE_SCREEN;

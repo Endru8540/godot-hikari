@@ -252,6 +252,7 @@ void ToneMapper::tonemapper_mobile(RID p_source_color, RID p_dst_framebuffer, co
 	tonemap_mobile.push_constant.hikari_grain = p_settings.hikari_grain;
 	tonemap_mobile.push_constant.hikari_chromatic = p_settings.hikari_chromatic;
 	tonemap_mobile.push_constant.hikari_seed = p_settings.hikari_seed;
+	tonemap_mobile.push_constant.hikari_sharpen = p_settings.hikari_sharpen;
 
 	tonemap_mobile.push_constant.tonemapper_params[0] = p_settings.tonemapper_params[0];
 	tonemap_mobile.push_constant.tonemapper_params[1] = p_settings.tonemapper_params[1];
@@ -348,6 +349,7 @@ void ToneMapper::tonemapper_subpass(RD::DrawListID p_subpass_draw_list, RID p_so
 	tonemap_mobile.push_constant.hikari_grain = p_settings.hikari_grain;
 	tonemap_mobile.push_constant.hikari_chromatic = p_settings.hikari_chromatic;
 	tonemap_mobile.push_constant.hikari_seed = p_settings.hikari_seed;
+	tonemap_mobile.push_constant.hikari_sharpen = p_settings.hikari_sharpen;
 
 	tonemap_mobile.push_constant.tonemapper_params[0] = p_settings.tonemapper_params[0];
 	tonemap_mobile.push_constant.tonemapper_params[1] = p_settings.tonemapper_params[1];

@@ -483,9 +483,16 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	RSE::ViewportScaling3DMode scale_mode = rb->get_scaling_3d_mode();
 	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
 	SpatialUpscaler *spatial_upscaler = nullptr;
+	bool hikari_fused_sharpen = false;
 	if (can_use_effects) {
 		if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
 			spatial_upscaler = fsr ? static_cast<SpatialUpscaler *>(fsr) : static_cast<SpatialUpscaler *>(fsr_raster);
+			if (!fsr && fsr_raster && GLOBAL_GET_CACHED(bool, "rendering/hikari/post/single_pass_upscale")) {
+				// Hikari on mobile: no separate upscale pass at the output size. The tonemap pass writes the output
+				// directly (bilinear) and sharpens on the way (hikari_sharpen).
+				spatial_upscaler = nullptr;
+				hikari_fused_sharpen = true;
+			}
 		} else if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
 #if METAL_ENABLED
 			spatial_upscaler = mfx_spatial;
@@ -762,6 +769,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		tonemap.color_correction_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 		tonemap.convert_to_srgb = !using_hdr;
 		_hikari_post_settings(tonemap);
+		if (hikari_fused_sharpen) {
+			// Godot's FSR sharpness is in stops (0: strongest).
+			tonemap.hikari_sharpen = Math::pow(2.0f, -rb->get_fsr_sharpness());
+		}
 
 		if (can_use_effects && p_render_data->environment.is_valid()) {
 			tonemap.use_bcs = environment_get_adjustments_enabled(p_render_data->environment);
