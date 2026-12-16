@@ -1,0 +1,117 @@
+// =============================================================================
+//  Stylized Rock — triplanar-камень (любой меш, любой масштаб/поворот).
+//  * тайлящаяся стилизованная текстура + карта нормалей (world-space triplanar);
+//  * плоские цветовые пятна (постеризованный мировой шум);
+//  * мох/трава на верхних гранях по world-normal с рваным краем;
+//  * тёплый свет на гранях, холодные тени, мягкий терминатор.
+//  Выборки: albedo 3 + normal 3 + noise 1 = 7.
+// =============================================================================
+shader_type spatial;
+render_mode cull_back, specular_disabled;
+
+// Floating origin (HikariWorld): absolute position of the scene origin, so patterns do not jump when it moves.
+global uniform vec3 hikari_world_origin;
+
+group_uniforms textures;
+uniform sampler2D stone_albedo : filter_linear_mipmap, repeat_enable, hint_default_white;
+uniform sampler2D stone_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D noise_map : filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform float tiling : hint_range(0.01, 4.0) = 0.35;        // тайлов на метр
+uniform float normal_strength : hint_range(0.0, 2.0) = 0.7;
+uniform float blend_sharpness : hint_range(1.0, 16.0) = 4.0;
+
+group_uniforms colors;
+uniform vec3 rock_light : source_color = vec3(0.78, 0.80, 0.80);
+uniform vec3 rock_dark : source_color = vec3(0.52, 0.58, 0.66);
+uniform vec3 patch_color : source_color = vec3(0.70, 0.72, 0.74);
+uniform float patch_scale : hint_range(0.5, 50.0) = 6.0;       // м
+uniform float texture_contrast : hint_range(0.0, 3.0) = 1.2;
+uniform vec3 crack_color : source_color = vec3(0.30, 0.34, 0.42);   // рисованные трещины
+uniform float crack_strength : hint_range(0.0, 1.0) = 0.8;
+
+group_uniforms moss;
+uniform vec3 moss_color : source_color = vec3(0.42, 0.66, 0.27);
+uniform vec3 moss_light : source_color = vec3(0.62, 0.80, 0.32);
+uniform float moss_amount : hint_range(-1.0, 1.0) = 0.32;       // порог по normal.y
+uniform float moss_softness : hint_range(0.01, 0.5) = 0.08;
+
+group_uniforms lighting;
+uniform vec3 light_tint : source_color = vec3(1.0, 0.95, 0.84);
+uniform vec3 shadow_tint : source_color = vec3(0.58, 0.66, 0.84);
+uniform float shadow_level : hint_range(0.0, 1.0) = 0.58;
+uniform float terminator_softness : hint_range(0.01, 1.0) = 0.25;
+uniform float rim_strength : hint_range(0.0, 1.0) = 0.12;
+
+group_uniforms ambient_occlusion;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.45;   // затемнение у земли (дешёвый AO)
+uniform float ao_height : hint_range(0.05, 3.0) = 0.6;     // в локальных ед. меша
+
+group_uniforms lod;   // поэкземплярный LOD: вне диапазона экземпляр схлопывается в точку
+uniform float lod_min_distance : hint_range(0.0, 5000.0) = 0.0;
+uniform float lod_max_distance : hint_range(0.0, 100000.0) = 100000.0;
+group_uniforms;
+
+group_uniforms cloud_shadows;   // бегущие тени облаков: крупные мягкие пятна (как на референсах)
+uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.5;
+uniform float cloud_shadow_scale : hint_range(10.0, 2000.0) = 320.0;
+uniform float cloud_shadow_coverage : hint_range(0.0, 1.0) = 0.42;
+uniform vec2 cloud_shadow_speed = vec2(0.004, 0.0015);
+group_uniforms;
+
+varying float v_cloud;
+varying vec3 v_world;
+varying vec3 v_wnormal;
+varying float v_local_y;
+
+float cloud_shadow(vec2 xz) {
+	float n = texture(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r;
+	return 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1, n) * cloud_shadow_strength;
+}
+
+void vertex() {
+	float cam_d = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xyz, MODEL_MATRIX[3].xyz);
+	VERTEX *= step(lod_min_distance, cam_d) * step(cam_d, lod_max_distance);
+	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_local_y = VERTEX.y;
+}
+
+void fragment() {
+	v_cloud = cloud_shadow(v_world.xz);
+	vec3 n = normalize(v_wnormal);
+	vec3 bw = pow(abs(n), vec3(blend_sharpness));
+	bw /= (bw.x + bw.y + bw.z);
+	vec3 p = (v_world + hikari_world_origin) * tiling;
+	float a = texture(stone_albedo, p.zy).r * bw.x + texture(stone_albedo, p.xz).r * bw.y + texture(stone_albedo, p.xy).r * bw.z;
+	vec2 nx = texture(stone_normal, p.zy).xy * 2.0 - 1.0;
+	vec2 ny = texture(stone_normal, p.xz).xy * 2.0 - 1.0;
+	vec2 nz = texture(stone_normal, p.xy).xy * 2.0 - 1.0;
+	// whiteout-смешивание triplanar-нормалей в world-space
+	vec3 tn = vec3(0.0, nx.y, nx.x) * bw.x + vec3(ny.x, 0.0, ny.y) * bw.y + vec3(nz.x, nz.y, 0.0) * bw.z;
+	vec3 wn = normalize(n + tn * normal_strength);
+
+	vec4 nzs = texture(noise_map, (v_world.xz + hikari_world_origin.xz) / patch_scale + v_world.y / (patch_scale * 3.0));
+	float patches = floor(nzs.g * 3.0) / 2.0;                      // плоские пятна в 2-3 тона
+	vec3 col = mix(rock_dark, rock_light, clamp((a - 0.5) * texture_contrast + 0.55, 0.0, 1.0));
+	col = mix(col, patch_color, patches * 0.35);
+	col = mix(col, crack_color, smoothstep(0.42, 0.28, a) * crack_strength);   // тёмные штрихи трещин
+
+	// мох/трава на верхних гранях
+	float up = wn.y + (nzs.a - 0.5) * 0.5;
+	float moss = smoothstep(1.0 - moss_amount - moss_softness, 1.0 - moss_amount + moss_softness, up);
+	col = mix(col, mix(moss_color, moss_light, nzs.r), moss);
+
+	col *= 1.0 - ao_strength * (1.0 - smoothstep(0.0, ao_height, v_local_y));
+	ALBEDO = col;
+	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	EMISSION = col * rim * rim_strength;
+	ROUGHNESS = 1.0;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float lit = smoothstep(0.0, terminator_softness, ndl) * ATTENUATION * v_cloud;
+	vec3 tint = mix(shadow_tint, light_tint, lit);
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(shadow_level, 1.0, lit);
+}

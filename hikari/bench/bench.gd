@@ -67,11 +67,11 @@ var stages: Array = STAGES.duplicate()
 
 # W-1: a big streamed world (HikariWorld + BenchWorld), with --world instead of the arena stages.
 const WORLD_STAGES := [
-	{"id": "world_load", "title": "W-1. Мир: загрузка старта (камера стоит)", "diagnostic": false},
-	{"id": "world_walk", "title": "W-1. Мир: бег по земле, 6 м/с", "diagnostic": false},
+	{"id": "world_load", "title": "W-1. Мир: загрузка старта (персонаж стоит)", "diagnostic": false},
+	{"id": "world_walk", "title": "W-1. Мир: персонаж бежит (управление, анимации, трава), бег и спринт", "diagnostic": false},
 	{"id": "world_ride", "title": "W-1. Мир: езда, 22 м/с", "diagnostic": false},
 	{"id": "world_fly", "title": "W-1. Мир: полёт над лесами и горами, 70 м/с, 120 м", "diagnostic": false},
-	{"id": "world_far", "title": "W-1. Мир: телепорт на 12 км (сдвиг начала координат) и бег", "diagnostic": false},
+	{"id": "world_far", "title": "W-1. Мир: телепорт на 12 км (сдвиг начала координат), персонаж бежит", "diagnostic": false},
 ]
 const WORLD_START := Vector3(40.0, 0.0, 40.0) # Absolute start of the paths.
 var world_mode := false
@@ -85,6 +85,16 @@ var world_wait_settled := false
 var world_wait_time := 0.0
 var world_built_at_start := 0
 var world_cam_height := 0.0 # Smoothed ground height under the camera.
+# The playable character (BenchPlayer), its camera, input and the grass around it.
+var player: BenchPlayer
+var player_rig: BenchCameraRig
+var player_input: BenchInput
+var grass_node: BenchGrass
+var player_active := false # The player and its camera run (bot stages, play mode).
+var play_mode := false # After the run: the user plays.
+var play_button: Button
+var play_exit_button: Button
+var bot_jump_tick := 0
 var animate_face := true
 var animate_bones := true
 var warmup_sec := WARMUP_SEC
@@ -249,6 +259,94 @@ func _build_streamed_world() -> void:
 	world_node.focus = camera
 	world_node.origin_shifted.connect(func(offset: Vector3): orbit_target -= offset)
 	add_child(world_node)
+	grass_node = BenchGrass.new()
+	grass_node.world = world_node
+	grass_node.source = world_source
+	grass_node.focus = camera
+	add_child(grass_node)
+	for character in characters:
+		character.visible = false
+	player = BenchPlayer.new()
+	player.world = world_node
+	add_child(player)
+	player.teleport(world_node.to_global_position(Vector3(WORLD_START.x, world_source.height_at(WORLD_START.x, WORLD_START.z) + 0.05, WORLD_START.z)))
+	player_rig = BenchCameraRig.new()
+	player_rig.target = player
+	player_rig.world = world_node
+	player_rig.camera = camera
+	player.camera_rig = player_rig
+	add_child(player_rig)
+	player_input = BenchInput.new()
+	buttons.get_parent().add_child(player_input) # The HUD's canvas layer.
+	_set_player_active(false)
+
+
+# The player and its camera on (bot stages, play mode) or off (camera paths); the world and grass follow whichever
+# moves the view.
+func _set_player_active(p_active: bool) -> void:
+	player_active = p_active
+	player.visible = p_active
+	player.visual.visible = p_active
+	player.process_mode = Node.PROCESS_MODE_INHERIT if p_active else Node.PROCESS_MODE_DISABLED
+	player_rig.process_mode = player.process_mode
+	world_node.focus = player if p_active else camera
+	grass_node.focus = player if p_active else camera
+	player_input.visible = p_active and play_mode
+	BenchInput.bot = not play_mode
+	BenchInput.bot_move = Vector2.ZERO
+	BenchInput.bot_sprint = false
+	BenchInput.reset()
+
+
+# Puts the player on the ground at an absolute point, the camera behind it, the bot in charge.
+func _player_stage(p_start: Vector3) -> void:
+	_set_player_active(true)
+	player.teleport(world_node.to_global_position(Vector3(p_start.x, world_source.height_at(p_start.x, p_start.z) + 0.05, p_start.z)))
+	player_rig.snap()
+	bot_jump_tick = 0
+
+
+# The bot: runs along a slowly winding line, sprints now and then, jumps every few seconds (the real controller,
+# physics, animations and grass, as a player would drive them).
+func _drive_bot() -> void:
+	if world_wait_settled or stage_index < 0 or stages[stage_index]["id"] == "world_load":
+		BenchInput.bot_move = Vector2.ZERO
+		BenchInput.bot_sprint = false
+		return
+	var t := stage_time
+	BenchInput.bot_move = Vector2(0.25 * sin(t * 0.13), -1.0)
+	if OS.get_environment("BENCH_DEBUG_BOT") != "" and int(t * 2.0) != int((t - get_process_delta_time()) * 2.0):
+		var to_cam := camera.global_position - player.global_position
+		print("BOT t %.1f pos %s v %s hs %.2f facing %.2f cam_dir %s anim %s x%.2f floor %s" % [t, world_node.to_absolute(player.global_position).snapped(Vector3.ONE * 0.1), player.velocity.snapped(Vector3.ONE * 0.1), player.horizontal_speed, player._facing, Vector2(to_cam.x, to_cam.z).normalized().snapped(Vector2.ONE * 0.01), player._current, player._animation.speed_scale, player.is_on_floor()])
+	BenchInput.bot_sprint = fmod(t, 12.0) > 7.0
+	var tick := int(t / 5.0)
+	if tick != bot_jump_tick:
+		bot_jump_tick = tick
+		BenchInput.press_jump()
+	elif BenchInput.jump_held and fmod(t, 5.0) > 0.3:
+		BenchInput.release_jump()
+
+
+# After the run: walk around the world yourself (joystick and buttons on a phone; WASD, Space, Shift, mouse on a PC).
+func _toggle_play() -> void:
+	play_mode = not play_mode
+	if play_mode:
+		# Start where the free camera looks, or a few metres ahead of the camera.
+		var at := world_node.to_absolute(orbit_target if free_camera else camera.position - camera.global_basis.z * 6.0)
+		if free_camera:
+			_toggle_free_camera()
+		_set_player_active(true)
+		player.teleport(world_node.to_global_position(Vector3(at.x, world_source.height_at(at.x, at.z) + 0.3, at.z)))
+		player_rig.snap()
+		results_panel.visible = false
+		buttons.visible = false
+		play_exit_button.visible = true
+	else:
+		orbit_target = player.global_position + Vector3(0, 1.0, 0)
+		_set_player_active(false)
+		buttons.visible = true
+		play_exit_button.visible = false
+		_toggle_free_camera()
 
 
 func _world_path(p_start: Vector3, p_speed: float, p_height: float, p_pitch: float) -> void:
@@ -280,14 +378,6 @@ func _animate_world_camera() -> void:
 	camera.position = world_node.to_global_position(cam_abs)
 	var forward := Vector3(ahead.x - a.x, 0.0, ahead.z - a.z).normalized()
 	camera.basis = Basis.looking_at(forward.rotated(forward.cross(Vector3.UP).normalized(), world_pitch) if forward != Vector3.ZERO else Vector3.FORWARD, Vector3.UP)
-	# The character runs a few metres ahead on the ground stages.
-	var character := characters[0]
-	character.visible = world_height < 5.0
-	if character.visible:
-		var c_abs := cam_abs + forward * 4.5
-		c_abs.y = world_source.height_at(c_abs.x, c_abs.z)
-		character.position = world_node.to_global_position(c_abs)
-		character.basis = Basis.looking_at(-forward, Vector3.UP)
 
 func _build_world() -> void:
 	env = Environment.new()
@@ -522,16 +612,19 @@ func _apply_stage(p_id: String) -> void:
 			ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.18)
 			ProjectSettings.set_setting("rendering/hikari/post/grain", 0.12)
 		"world_load":
-			_world_path(WORLD_START, 0.0, 1.7, -0.08)
+			_player_stage(WORLD_START)
+			world_wait_time = 0.0
 			world_wait_settled = true
 		"world_walk":
-			_world_path(WORLD_START, 6.0, 1.7, -0.08)
+			pass # The player stands where the load left it; the bot starts running.
 		"world_ride":
+			_set_player_active(false)
 			_world_path(WORLD_START + Vector3(0, 0, 600), 22.0, 3.0, -0.1)
 		"world_fly":
 			_world_path(WORLD_START + Vector3(0, 0, -900), 70.0, 120.0, -0.28)
 		"world_far":
-			_world_path(WORLD_START + Vector3(12000.0, 0.0, 3000.0), 6.0, 1.7, -0.08)
+			_player_stage(WORLD_START + Vector3(12000.0, 0.0, 3000.0))
+			world_wait_time = 0.0
 			world_wait_settled = true
 		"fx_gi":
 			ProjectSettings.set_setting("rendering/hikari/gi/per_vertex", false) # Per pixel here, whatever the platform default.
@@ -664,6 +757,9 @@ func _process(p_delta: float) -> void:
 func _animate(p_time: float) -> void:
 	if free_camera:
 		_update_free_camera()
+	elif world_mode and player_active:
+		if not play_mode:
+			_drive_bot()
 	elif world_mode:
 		_animate_world_camera()
 	else:
@@ -832,6 +928,18 @@ func _finish() -> void:
 	results_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	results_scroll.custom_minimum_size = Vector2(min(hud.get_minimum_size().x + 24.0, screen.x - 40.0), min(hud.get_minimum_size().y, screen.y - 110.0))
 	buttons.visible = true
+	if world_mode:
+		_set_player_active(false)
+		play_button.visible = true
+		play_exit_button = Button.new()
+		play_exit_button.text = "Выйти из игры"
+		play_exit_button.custom_minimum_size = Vector2(180, 56)
+		play_exit_button.add_theme_font_size_override("font_size", 20)
+		play_exit_button.focus_mode = Control.FOCUS_NONE
+		play_exit_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 12)
+		play_exit_button.visible = false
+		play_exit_button.pressed.connect(_toggle_play)
+		buttons.get_parent().add_child(play_exit_button)
 
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
 	var path := "user://hikari_bench_%s_%s.json" % [info["rendering_method"], stamp]
@@ -916,6 +1024,9 @@ func _build_hud() -> void:
 	time_button = _add_button("Время 16:30")
 	time_button.visible = false
 	time_button.pressed.connect(_cycle_time)
+	play_button = _add_button("Играть")
+	play_button.visible = false
+	play_button.pressed.connect(_toggle_play)
 	var again := _add_button("Заново")
 	again.pressed.connect(func(): get_tree().reload_current_scene())
 
@@ -1150,6 +1261,12 @@ func _fill_settings() -> void:
 				func(): return world_node.split_factor, func(v): world_node.split_factor = v)
 		_settings_slider("Потоки генерации", "Сколько узлов мира строится одновременно в фоне.", 1.0, 6.0, 1.0,
 				func(): return world_node.max_tasks, func(v): world_node.max_tasks = int(v), func(v): return "%d" % v)
+		_settings_section("Трава и цветы")
+		_settings_slider("Плотность травы", "Доля пучков травы и цветов (0 — без травы). Трава — одна из главных нагрузок на вершины.", 0.0, 1.0, 0.05,
+				func(): return grass_node.density, func(v): grass_node.configure(grass_node.radius_near, grass_node.radius_far, v), func(v): return "%d%%" % roundi(v * 100.0))
+		_settings_choice("Радиус травы", "Густая трава с цветами рядом, редкая дальше (плитки по 12 м).", ["24 / 36 м", "24 / 48 м", "36 / 60 м"],
+				func(): return 0 if grass_node.radius_far <= 3 else (1 if grass_node.radius_near <= 2 else 2),
+				func(v): grass_node.configure([2, 2, 3][v], [3, 4, 5][v], grass_node.density))
 	_settings_section("Свет и тени")
 	_settings_toggle("Тени солнца", "Каскадные тени (4 каскада). Одна из главных нагрузок; на закате тени длиннее и дороже.",
 			func(): return sun.shadow_enabled, func(v): sun.shadow_enabled = v)

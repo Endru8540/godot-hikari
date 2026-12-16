@@ -6,6 +6,8 @@ extends Node3D
 const VIEWS := [
 	["ground", Vector3(40, 0, 40), 1.7, Vector3(0.3, -0.05, 1.0)],
 	["hill", Vector3(300, 0, 520), 30.0, Vector3(1.0, -0.15, 0.4)],
+	["meadow", Vector3(330, 0, 470), 1.7, Vector3(1.0, -0.12, 0.3)],
+	["edge", Vector3(150, 0, 430), 2.2, Vector3(-0.6, -0.1, -0.8)],
 	["air", Vector3(40, 0, -400), 220.0, Vector3(0.2, -0.35, 1.0)],
 	["fly", Vector3(40, 0, -900), 120.0, Vector3(0.3, -0.27, 1.0)],
 	["far", Vector3(12040, 0, 3040), 1.7, Vector3(-0.4, -0.04, 1.0)],
@@ -13,6 +15,7 @@ const VIEWS := [
 var world: HikariWorld
 var source: BenchWorld
 var cam: Camera3D
+var grass: BenchGrass
 var view_index := -1
 var wait := 0.0
 var settled_frames := 0
@@ -59,6 +62,11 @@ func _ready() -> void:
 	world.source = source
 	world.focus = cam
 	add_child(world)
+	grass = BenchGrass.new()
+	grass.world = world
+	grass.source = source
+	grass.focus = cam
+	add_child(grass)
 	_next_view()
 
 

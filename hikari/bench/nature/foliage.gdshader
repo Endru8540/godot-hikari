@@ -1,0 +1,142 @@
+// =============================================================================
+//  Stylized Foliage v2 — пушистые кроны из billboard-карточек (alpha-scissor).
+//  Меш (MeshFactory): все 4 вершины карточки в её центре, угол — в UV2
+//  (уже повёрнут и отмасштабирован). Здесь карточка разворачивается к камере
+//  -> крона цельная и пушистая с любой стороны, без дыр и «рёбер».
+//  NORMAL — нормаль прокси-формы кроны (сферы/конуса): свет ложится мягко и
+//  цельно, как на рисованных деревьях; задняя сторона не «переворачивает» свет.
+//  Свет: два тона (тёплый свет / холодная тень), subsurface-кромка на контровом
+//  солнце, светлый rim по силуэту, затенение внутри кроны, тени облаков.
+//  В проходе теней карточки разворачиваются к солнцу — тень полная.
+//  COLOR: r — высота в кроне, g — глубина внутри, b — случайное.
+// =============================================================================
+shader_type spatial;
+render_mode cull_disabled, specular_disabled;
+
+// Floating origin (HikariWorld): absolute position of the scene origin, so patterns do not jump when it moves.
+global uniform vec3 hikari_world_origin;
+
+group_uniforms texture_group;
+uniform sampler2D leaf_texture : source_color, filter_linear_mipmap, repeat_disable;
+uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.45;
+uniform float card_scale : hint_range(0.2, 3.0) = 1.0;
+
+group_uniforms colors;
+uniform vec3 leaf_dark : source_color = vec3(0.10, 0.34, 0.24);
+uniform vec3 leaf_mid : source_color = vec3(0.24, 0.56, 0.30);
+uniform vec3 leaf_light : source_color = vec3(0.58, 0.80, 0.36);
+uniform float gradient_bias : hint_range(-1.0, 1.0) = 0.0;
+uniform float hue_variation : hint_range(0.0, 1.0) = 0.2;
+uniform float texture_detail : hint_range(0.0, 1.0) = 0.45;    // сколько тона берём из рисунка листьев
+
+group_uniforms wind;
+uniform vec2 wind_direction = vec2(1.0, 0.3);
+uniform float sway_strength : hint_range(0.0, 1.0) = 0.10;
+uniform float sway_speed : hint_range(0.0, 5.0) = 0.9;
+uniform float flutter_strength : hint_range(0.0, 0.3) = 0.05;
+uniform float tree_height = 8.0;
+
+group_uniforms lighting;
+uniform vec3 shadow_tint : source_color = vec3(0.40, 0.52, 0.80);
+uniform float shadow_level : hint_range(0.0, 1.0) = 0.55;
+uniform float self_shadow : hint_range(0.0, 1.0) = 0.1;     // вес карты теней на кроне
+uniform float wrap : hint_range(0.0, 1.0) = 0.5;
+uniform float terminator_softness : hint_range(0.01, 1.0) = 0.8;
+uniform vec3 subsurface_color : source_color = vec3(1.0, 0.92, 0.45);
+uniform float subsurface_strength : hint_range(0.0, 4.0) = 1.4;
+uniform vec3 rim_color : source_color = vec3(0.85, 1.0, 0.75);
+uniform float rim_strength : hint_range(0.0, 1.0) = 0.35;
+
+group_uniforms ambient_occlusion;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.45;
+
+group_uniforms lod;
+uniform float lod_end : hint_range(0.0, 1000.0) = 90.0;
+uniform float lod_fade : hint_range(0.1, 50.0) = 10.0;
+uniform bool capture_mode = false;
+
+group_uniforms noise_group;
+uniform sampler2D noise_map : filter_linear_mipmap, repeat_enable, hint_default_black;
+group_uniforms cloud_shadows;
+uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.5;
+uniform float cloud_shadow_scale : hint_range(10.0, 2000.0) = 320.0;
+uniform float cloud_shadow_coverage : hint_range(0.0, 1.0) = 0.42;
+uniform vec2 cloud_shadow_speed = vec2(0.004, 0.0015);
+group_uniforms;
+
+varying float v_fade;
+varying float v_inst;
+varying vec3 v_nw;       // нормаль прокси-формы, world
+varying float v_cloud;
+varying vec2 v_wxz;
+varying float v_core;     // 1 — сплошное ядро пучка
+
+float dither(vec2 p) {
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	v_wxz = origin.xz;
+	float sc = length(MODEL_MATRIX[0].xyz);
+	// камера (или солнце в проходе теней): оси в пространстве меша
+	vec3 cam_r = (vec4(INV_VIEW_MATRIX[0].xyz, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4) * sc;
+	vec3 cam_u = (vec4(INV_VIEW_MATRIX[1].xyz, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4) * sc;
+	vec2 corner = UV2 * card_scale;
+	v_core = 1.0 - step(1e-4, dot(UV2, UV2));
+	// ветер: качание дерева + трепет карточек
+	float h = clamp(VERTEX.y / tree_height, 0.0, 1.5);
+	vec2 wd = normalize(wind_direction + vec2(1e-4));
+	float ph = dot(origin.xz + hikari_world_origin.xz, vec2(0.13, 0.17));
+	float sway = sin(TIME * sway_speed + ph) * 0.6 + sin(TIME * sway_speed * 2.3 + ph * 1.7) * 0.25;
+	vec3 offs = vec3(wd.x, 0.0, wd.y) * sway * sway_strength * h * h;
+	offs += NORMAL * sin(TIME * 4.0 + COLOR.b * 30.0 + ph) * flutter_strength;
+	VERTEX += cam_r * corner.x + cam_u * corner.y + (vec4(offs, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4);
+	v_nw = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float dist = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xyz, origin);
+	v_fade = capture_mode ? 1.0 : 1.0 - smoothstep(lod_end - lod_fade, lod_end, dist);
+	v_inst = INSTANCE_CUSTOM.r;
+	VERTEX *= step(0.001, v_fade);   // полностью исчезнувшие — вырожденные треугольники (без растеризации)
+}
+
+void fragment() {
+	vec4 tex = texture(leaf_texture, UV);
+	tex = mix(tex, vec4(0.42, 0.42, 0.42, 1.0), v_core);   // ядро темнее — читается как глубина
+	if (v_fade < dither(FRAGCOORD.xy)) {
+		discard;
+	}
+	v_cloud = 1.0 - smoothstep(1.0 - cloud_shadow_coverage, 1.0 - cloud_shadow_coverage + 0.1,
+		texture(noise_map, (v_wxz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed).r) * cloud_shadow_strength;
+	// тон: верх и внешняя сторона светлее, рисунок листьев добавляет «мазки»
+	float g = clamp(0.42 + v_nw.y * 0.15 + COLOR.r * 0.2 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
+	vec3 col = g < 0.5 ? mix(leaf_dark, leaf_mid, g * 2.0) : mix(leaf_mid, leaf_light, g * 2.0 - 1.0);
+	col *= 1.0 + (v_inst - 0.5) * hue_variation + (COLOR.b - 0.5) * 0.04;
+	col *= 1.0 - ao_strength * COLOR.g * 0.5;
+	ALPHA = tex.a;
+	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_nw, 0.0)).xyz);   // без переворота на «задней» стороне
+	if (capture_mode) {
+		ALBEDO = vec3(0.0);
+		EMISSION = col;
+	} else {
+		ALBEDO = col;
+		float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+		EMISSION = rim_color * col * rim * rim_strength;
+	}
+	ROUGHNESS = 1.0;
+}
+
+void light() {
+	if (!capture_mode) {
+		float ndl = dot(NORMAL, LIGHT);
+		// самозатенение карточек смягчено (в проходе теней они повёрнуты к солнцу -> полосы);
+		// форму задаёт свет прокси-нормали, тень от соседей — только «пятнами»
+		float att = mix(1.0, ATTENUATION, self_shadow);
+		float lit = smoothstep(0.0, terminator_softness, (ndl + wrap) / (1.0 + wrap)) * att * v_cloud;
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * mix(shadow_tint * shadow_level, vec3(1.0), lit);
+		// контровое солнце: светится кромка кроны (где нормаль смотрит вбок от камеры)
+		float back = pow(clamp(-dot(VIEW, LIGHT), 0.0, 1.0), 2.0);
+		float edge = smoothstep(0.35, 0.95, 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0));
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * subsurface_color * back * (0.1 + edge * 2.2) * subsurface_strength * v_cloud;
+	}
+}

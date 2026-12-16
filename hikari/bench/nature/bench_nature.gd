@@ -1,0 +1,160 @@
+class_name BenchNature
+extends RefCounted
+## Plants and rocks of the bench world, from the "Azure Meadow" project: card-foliage trees (broadleaf, conifer,
+## blossom, autumn), bushes, faceted rocks, their anime shaders and baked impostors. Builds the content of world
+## nodes on worker threads: full trees near the camera (with wind, cross-fading into impostors from 80 m), impostors
+## farther away, so a tree looks the same whichever world node draws it.
+
+const DIR := "res://nature/"
+# Tree kinds: [mesh builder seed or kind, leaves material, impostor texture, impostor size (w, h)].
+const TREE_KINDS := ["broadleaf", "conifer", "blossom", "autumn"]
+const IMPOSTOR_SIZE := {"broadleaf": Vector2(9.6, 10.2), "conifer": Vector2(6.0, 9.6), "blossom": Vector2(9.6, 10.2), "autumn": Vector2(9.6, 10.2)}
+const FOLIAGE_END := 90.0 # Full trees fade out at this distance; impostors fade in from IMPOSTOR_START.
+const IMPOSTOR_START := 80.0
+
+var materials := {}
+var meshes := {} # kind -> ArrayMesh with its materials (full detail)
+var impostor_meshes := {}
+var impostor_materials := {}
+var trunk_shape: CylinderShape3D
+var rock_shapes := {}
+
+
+func _init() -> void:
+	var noise: Texture2D = load(DIR + "noise_rgba.png")
+	var foliage: Shader = load(DIR + "foliage.gdshader")
+	var bark: Shader = load(DIR + "bark.gdshader")
+	var rock: Shader = load(DIR + "rock.gdshader")
+	var impostor: Shader = load(DIR + "impostor.gdshader")
+	var leaves := {
+		"broadleaf": {"leaf_texture": "leaf_cluster.png"},
+		"conifer": {"leaf_texture": "conifer_card.png", "leaf_dark": Color(0.12, 0.36, 0.3), "leaf_mid": Color(0.24, 0.55, 0.38), "leaf_light": Color(0.52, 0.76, 0.46), "tree_height": 9.0, "subsurface_strength": 0.8, "rim_strength": 0.45},
+		"blossom": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.62, 0.3, 0.52), "leaf_mid": Color(0.9, 0.52, 0.72), "leaf_light": Color(1.0, 0.8, 0.9), "shadow_tint": Color(0.55, 0.45, 0.8), "subsurface_color": Color(1.0, 0.75, 0.85), "subsurface_strength": 1.6},
+		"autumn": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.7, 0.4, 0.08), "leaf_mid": Color(0.96, 0.72, 0.12), "leaf_light": Color(1.0, 0.92, 0.4), "shadow_tint": Color(0.6, 0.5, 0.7), "subsurface_color": Color(1.0, 0.85, 0.35), "subsurface_strength": 1.8},
+		"bush": {"leaf_texture": "leaf_cluster.png", "leaf_dark": Color(0.16, 0.42, 0.2), "leaf_mid": Color(0.34, 0.64, 0.26), "leaf_light": Color(0.66, 0.86, 0.34), "sway_strength": 0.05, "tree_height": 1.6},
+	}
+	for kind: String in leaves:
+		var m := ShaderMaterial.new()
+		m.shader = foliage
+		m.set_shader_parameter("noise_map", noise)
+		m.set_shader_parameter("tree_height", 8.0)
+		m.set_shader_parameter("lod_end", FOLIAGE_END)
+		for key: String in leaves[kind]:
+			var value: Variant = leaves[kind][key]
+			m.set_shader_parameter(key, load(DIR + value) if value is String else value)
+		materials["leaves_" + kind] = m
+	for kind in ["bark", "bark_conifer", "bark_bush"]:
+		var m := ShaderMaterial.new()
+		m.shader = bark
+		m.set_shader_parameter("bark_albedo", load(DIR + "bark_albedo.png"))
+		m.set_shader_parameter("bark_normal", load(DIR + "bark_normal.png"))
+		m.set_shader_parameter("noise_map", noise)
+		m.set_shader_parameter("tree_height", 9.0 if kind == "bark_conifer" else 8.0)
+		m.set_shader_parameter("lod_end", FOLIAGE_END)
+		materials[kind] = m
+	for kind in ["rock", "cliff", "pebble"]:
+		var m := ShaderMaterial.new()
+		m.shader = rock
+		m.set_shader_parameter("stone_albedo", load(DIR + "stone_albedo.png"))
+		m.set_shader_parameter("stone_normal", load(DIR + "stone_normal.png"))
+		m.set_shader_parameter("noise_map", noise)
+		m.set_shader_parameter("tiling", {"rock": 0.5, "cliff": 0.14, "pebble": 1.2}[kind])
+		m.set_shader_parameter("moss_amount", {"rock": 0.4, "cliff": 0.3, "pebble": 0.2}[kind])
+		materials[kind] = m
+	var terrain := ShaderMaterial.new()
+	terrain.shader = load(DIR + "terrain.gdshader")
+	for key in ["grass_strokes", "dirt_albedo", "ground_normal", "sand_albedo", "stone_albedo", "stone_normal"]:
+		terrain.set_shader_parameter(key, load(DIR + key + ".png"))
+	terrain.set_shader_parameter("noise_map", noise)
+	materials["terrain"] = terrain
+
+	meshes["broadleaf"] = _with(MeshFactory.broadleaf(0), ["bark", "leaves_broadleaf"])
+	meshes["conifer"] = _with(MeshFactory.conifer(0), ["bark_conifer", "leaves_conifer"])
+	meshes["blossom"] = _with(MeshFactory.broadleaf(0, 17), ["bark", "leaves_blossom"])
+	meshes["autumn"] = _with(MeshFactory.broadleaf(0, 23), ["bark", "leaves_autumn"])
+	meshes["bush"] = _with(MeshFactory.bush(0), ["bark_bush", "leaves_bush"])
+	meshes["boulder"] = _with(MeshFactory.rock(2, 5, "boulder"), ["rock"])
+	meshes["cliff"] = _with(MeshFactory.rock(2, 17, "cliff"), ["cliff"])
+	meshes["pebble"] = _with(MeshFactory.rock(0, 9, "pebble"), ["pebble"])
+	for kind: String in TREE_KINDS:
+		var size: Vector2 = IMPOSTOR_SIZE[kind]
+		impostor_meshes[kind] = MeshFactory.impostor_quad(size.x, size.y)
+		var m := ShaderMaterial.new()
+		m.shader = impostor
+		m.set_shader_parameter("impostor_texture", load(DIR + "impostor_%s.png" % kind))
+		m.set_shader_parameter("lod_start", IMPOSTOR_START)
+		m.set_shader_parameter("max_distance", 6000.0)
+		impostor_materials[kind] = m
+	trunk_shape = CylinderShape3D.new()
+	trunk_shape.radius = 0.3
+	trunk_shape.height = 4.0
+	for kind in ["boulder", "cliff"]:
+		rock_shapes[kind] = (meshes[kind] as ArrayMesh).create_convex_shape(true, true)
+
+
+func _with(p_mesh: ArrayMesh, p_materials: Array) -> ArrayMesh:
+	for i in mini(p_mesh.get_surface_count(), p_materials.size()):
+		p_mesh.surface_set_material(i, materials[p_materials[i]])
+	return p_mesh
+
+
+# Instances [position (absolute), yaw, scale, hue] of one kind as a MultiMesh buffer, relative to p_origin.
+static func _buffer(p_list: Array, p_origin: Vector3, p_scale := 1.0, p_every := 1) -> PackedFloat32Array:
+	var buf := PackedFloat32Array()
+	for i in range(0, p_list.size(), p_every):
+		var o: Array = p_list[i]
+		var b := Basis(Vector3.UP, o[1]).scaled(Vector3.ONE * float(o[2]) * p_scale)
+		var p: Vector3 = (o[0] as Vector3) - p_origin
+		var hue: float = o[3]
+		buf.append_array([b.x.x, b.y.x, b.z.x, p.x, b.x.y, b.y.y, b.z.y, p.y, b.x.z, b.y.z, b.z.z, p.z, hue, fposmod(hue * 7.0, 1.0), fposmod(hue * 13.0, 1.0), fposmod(hue * 29.0, 1.0)])
+	return buf
+
+
+static func _multimesh(p_mesh: Mesh, p_buffer: PackedFloat32Array, p_material: Material = null) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = p_mesh
+	mm.instance_count = p_buffer.size() / 16
+	mm.buffer = p_buffer
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	if p_material:
+		mmi.material_override = p_material
+	return mmi
+
+
+## Full-detail chunk: trees, bushes and rocks (with shadows), impostors for its trees seen from afar, and trunk and
+## rock colliders for HikariWorld (appended to p_colliders as [shape, transform]).
+func add_full(p_root: Node3D, p_objects: Dictionary, p_origin: Vector3, r_colliders: Array) -> void:
+	for kind: String in p_objects:
+		var list: Array = p_objects[kind]
+		if list.is_empty() or not meshes.has(kind):
+			continue
+		var near := _multimesh(meshes[kind], _buffer(list, p_origin))
+		# Full trees only where they are not yet impostors.
+		if kind in TREE_KINDS:
+			# Culled per chunk (from its centre): the full trees' own fade (per tree, in the shader) must finish first.
+			near.visibility_range_end = FOLIAGE_END + 60.0
+			p_root.add_child(_impostors(kind, list, p_origin, 1.0, 1))
+		p_root.add_child(near)
+		for o: Array in list:
+			var at: Vector3 = (o[0] as Vector3) - p_origin
+			if kind in TREE_KINDS:
+				r_colliders.push_back([trunk_shape, Transform3D(Basis(), at + Vector3(0, 2.0, 0))])
+			elif rock_shapes.has(kind):
+				r_colliders.push_back([rock_shapes[kind], Transform3D(Basis(Vector3.UP, o[1]).scaled(Vector3.ONE * float(o[2])), at)])
+
+
+## Impostors of the trees of a coarser node: every p_every-th tree, p_scale times bigger (far nodes thin out).
+func add_far(p_root: Node3D, p_objects: Dictionary, p_origin: Vector3, p_scale: float, p_every: int) -> void:
+	for kind: String in TREE_KINDS:
+		var list: Array = p_objects.get(kind, [])
+		if list.size() >= p_every:
+			p_root.add_child(_impostors(kind, list, p_origin, p_scale, p_every))
+
+
+func _impostors(p_kind: String, p_list: Array, p_origin: Vector3, p_scale: float, p_every: int) -> MultiMeshInstance3D:
+	var mmi := _multimesh(impostor_meshes[p_kind], _buffer(p_list, p_origin, p_scale, p_every), impostor_materials[p_kind])
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mmi
