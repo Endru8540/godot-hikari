@@ -1,0 +1,127 @@
+@tool
+class_name HikariAtmosphere
+extends Node
+## Time of day for a Hikari scene: moves the sun, gives it the color it has through the air (white at noon, gold in
+## the afternoon, red at sunset), dims it below the horizon, keeps the kit sky (hikari_sky.gdshader) glowing after
+## sunset, and sets the haze so its color comes from the sky (it follows the time of day by itself), with a little
+## morning mist.
+##
+## Point [member sun] at the DirectionalLight3D and [member world_environment] at the WorldEnvironment whose sky uses
+## hikari_sky.gdshader. Set [member hours_per_second] above 0 to let time run.
+
+## Hour of the day, 0-24. 6: sunrise in the east, 12: highest sun, 18: sunset in the west.
+@export_range(0.0, 24.0, 0.01) var time_of_day := 15.0:
+	set(value):
+		time_of_day = fposmod(value, 24.0)
+		apply()
+## In-game hours per real second (0: time stands still). 0.05 makes a day last 8 minutes.
+@export var hours_per_second := 0.0
+## How high the sun climbs at noon, in degrees.
+@export_range(5.0, 90.0) var noon_elevation := 62.0:
+	set(value):
+		noon_elevation = value
+		apply()
+## Where the sun rises, in degrees around the vertical axis.
+@export_range(-180.0, 180.0) var sunrise_direction := 90.0:
+	set(value):
+		sunrise_direction = value
+		apply()
+## Sun strength at noon.
+@export var sun_energy := 1.2:
+	set(value):
+		sun_energy = value
+		apply()
+## Haze density multiplier (0: no haze).
+@export_range(0.0, 4.0) var haze := 1.0:
+	set(value):
+		haze = value
+		apply()
+@export var sun: DirectionalLight3D:
+	set(value):
+		sun = value
+		apply()
+@export var world_environment: WorldEnvironment:
+	set(value):
+		world_environment = value
+		apply()
+
+# Same atmosphere as hikari_sky.gdshader (sea level): extinction per meter of air, and scale heights.
+const RAYLEIGH_BETA := Vector3(5.802e-6, 13.558e-6, 33.1e-6)
+const RAYLEIGH_HEIGHT := 8000.0
+const MIE_EXTINCTION := 4.44e-6 * 0.75
+const MIE_HEIGHT := 1200.0
+
+
+var _clock := -1.0
+
+
+func _ready() -> void:
+	_clock = time_of_day
+	apply()
+
+
+func _process(delta: float) -> void:
+	if hours_per_second > 0.0 and not Engine.is_editor_hint():
+		# Applied every ~36 in-game seconds, not every frame: each change makes the sky update its reflections.
+		_clock = fposmod(_clock + delta * hours_per_second, 24.0)
+		if absf(_clock - time_of_day) > 0.01:
+			time_of_day = _clock
+
+
+## Direction toward the sun (world space) for the current time.
+func sun_direction() -> Vector3:
+	var hour_angle := (time_of_day - 12.0) / 24.0 * TAU
+	var max_elevation := deg_to_rad(noon_elevation)
+	# A tilted circle: up to noon_elevation at noon, as far below at midnight; rises at 6 and sets at 18.
+	var east := Vector3(sin(deg_to_rad(sunrise_direction)), 0.0, cos(deg_to_rad(sunrise_direction)))
+	var up := Vector3.UP
+	var south := up.cross(east).normalized()
+	var dir := -east * sin(hour_angle) + (up * sin(max_elevation) + south * cos(max_elevation)) * cos(hour_angle)
+	return dir.normalized()
+
+
+func apply() -> void:
+	if not is_inside_tree():
+		return
+	var dir := sun_direction()
+	var elevation := asin(clampf(dir.y, -1.0, 1.0))
+
+	# Light through the air: relative air mass (Kasten and Young), then the extinction of the sea-level path.
+	var elevation_deg := rad_to_deg(maxf(elevation, -0.05))
+	var air_mass := 1.0 / (sin(maxf(elevation, 0.0)) + 0.50572 * pow(elevation_deg + 6.07995, -1.6364))
+	var optical := (RAYLEIGH_BETA * RAYLEIGH_HEIGHT + Vector3.ONE * MIE_EXTINCTION * MIE_HEIGHT) * air_mass
+	var transmittance := Vector3(exp(-optical.x), exp(-optical.y), exp(-optical.z))
+	# The color is normalized (energy carries the brightness); fades out just below the horizon.
+	var brightest := maxf(transmittance.x, maxf(transmittance.y, transmittance.z))
+	var color := Color(transmittance.x / brightest, transmittance.y / brightest, transmittance.z / brightest)
+	var above := smoothstep(-0.03, 0.04, dir.y)
+	var noon_transmittance := exp(-(RAYLEIGH_BETA.y * RAYLEIGH_HEIGHT + MIE_EXTINCTION * MIE_HEIGHT))
+	var brightness := clampf(brightest / maxf(noon_transmittance, 1e-4), 0.0, 1.2)
+
+	if sun:
+		# The light shines from the sun toward the scene (-Z of its basis points along the light).
+		sun.global_basis = Basis.looking_at(-dir, Vector3.UP if absf(dir.y) < 0.999 else Vector3.FORWARD)
+		sun.light_color = color
+		sun.light_energy = sun_energy * brightness * above
+		sun.visible = above > 0.0
+
+	if world_environment and world_environment.environment:
+		var env := world_environment.environment
+		var daylight := smoothstep(-0.12, 0.25, dir.y)
+		env.ambient_light_energy = lerpf(0.12, 0.6, daylight)
+		env.fog_enabled = haze > 0.0
+		# Haze color from the sky in that direction: blue at noon, golden at sunset, deep blue at dusk.
+		env.fog_aerial_perspective = 1.0
+		env.fog_light_color = Color(0.72, 0.8, 0.92) * lerpf(0.15, 1.0, daylight)
+		env.fog_sun_scatter = 0.25 * above
+		# A little morning mist around sunrise.
+		var mist := exp(-pow((time_of_day - 6.5) / 1.5, 2.0))
+		env.fog_density = 0.004 * haze * (1.0 + 1.0 * mist)
+		env.fog_height_density = 0.08
+		# The sky itself is only lightly fogged (it would turn into a white glare around the sun).
+		env.fog_sky_affect = 0.12
+		var sky_material := env.sky.sky_material as ShaderMaterial if env.sky else null
+		if sky_material and sky_material.shader and sky_material.shader.resource_path.ends_with("hikari_sky.gdshader"):
+			sky_material.set_shader_parameter("use_custom_sun", true)
+			sky_material.set_shader_parameter("custom_sun_direction", dir)
+			sky_material.set_shader_parameter("custom_sun_radiance", Vector3.ONE * sun_energy)

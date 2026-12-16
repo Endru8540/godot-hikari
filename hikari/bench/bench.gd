@@ -91,6 +91,7 @@ var fx_view_button: Button
 var camera: Camera3D
 var sun: DirectionalLight3D
 var env: Environment
+var world_env_node: WorldEnvironment
 var ground: MeshInstance3D
 var characters: Array[Node3D] = []
 var face_meshes: Array[MeshInstance3D] = []
@@ -181,6 +182,7 @@ func _build_world() -> void:
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
+	world_env_node = world_env
 
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -35, 0)
@@ -360,20 +362,16 @@ func _apply_stage(p_id: String) -> void:
 		"fx_water":
 			BenchLake.build_water(self)
 		"fx_atmosphere":
-			# Physical sky of the kit, height haze lit by the sun, aerial perspective; the sun lowered to late
-			# afternoon so it is on screen during part of the orbit.
+			# Physical sky of the kit driven by HikariAtmosphere at 16:30: the sun low in the west, its light gold,
+			# haze colored by the sky; the camera faces the sun during part of the orbit.
 			var sky_material := ShaderMaterial.new()
 			sky_material.shader = load("res://hikari_toon/hikari_sky.gdshader")
 			env.sky.sky_material = sky_material
-			env.fog_enabled = true
-			env.fog_light_color = Color(0.72, 0.8, 0.92)
-			env.fog_density = 0.004
-			env.fog_sun_scatter = 0.25
-			env.fog_aerial_perspective = 0.7
-			env.fog_sky_affect = 0.15
-			env.fog_height = 0.0
-			env.fog_height_density = 0.08
-			sun.rotation_degrees = Vector3(-14, -35, 0)
+			var atmosphere := HikariAtmosphere.new()
+			atmosphere.sun = sun
+			atmosphere.world_environment = world_env_node
+			atmosphere.time_of_day = 16.5
+			add_child(atmosphere)
 		"fx_sun_rays":
 			ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", true)
 		"fx_ao":
