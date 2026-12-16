@@ -1113,6 +1113,7 @@ public:
 	// whose shadow waited longest go first; the others keep last frame's shadow.
 	uint32_t positional_shadow_update_budget = 0;
 	uint32_t positional_shadow_update_interval = 1; // Frames between updates of a shadow that keeps changing.
+
 	LocalVector<InstanceLightData *> positional_shadow_candidates;
 
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
@@ -1138,6 +1139,16 @@ public:
 				real_t range_begin;
 				Vector2 uv_scale;
 
+				// Hikari far cascade cache: what the cascade must cover (sphere around the camera's slice, in light
+				// space) and what its map covers (box, a little larger for far cascades so it can be reused).
+				bool hikari_cacheable = false;
+				Vector3 hikari_sphere; // x, y, z of the slice's bounding sphere centre along the light axes.
+				real_t hikari_core_radius = 0; // Radius that must stay inside the map.
+				Vector3 hikari_box_center; // Map centre (x, y) and sphere centre (z).
+				Vector3 hikari_box_half; // Map half size (x, y) and depth half range (z).
+				Vector3 hikari_z_vec; // Toward the light.
+				Basis hikari_light_basis;
+
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
 
@@ -1160,6 +1171,26 @@ public:
 
 		Frustum frustum;
 	} cull;
+
+	// Hikari: the two farthest cascades of the sun are rendered every N frames (staggered) and reused in between,
+	// as long as the reused map still covers the camera's slice (their maps are made 6% larger for that). The near
+	// cascades and the character shadow update every frame. 1 turns it off.
+	uint32_t far_cascade_update_interval = 1;
+	bool hikari_far_cascade_cache = false; // Running Hikari.
+	struct HikariCascadeCache {
+		bool valid = false;
+		uint64_t frame = 0;
+		uint32_t light_count = 0;
+		uint32_t atlas_size = 0;
+		Cull::Shadow::Cascade cascade;
+	};
+	struct HikariDirectionalCache {
+		HikariCascadeCache cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+		uint64_t setup_frame = 0;
+		bool multi_use = false; // Rendered by several cameras: their cascades differ, so nothing is reused.
+	};
+	HashMap<RID, HikariDirectionalCache> hikari_directional_cache;
+	bool _hikari_reuse_cascade(HikariDirectionalCache &r_cache, RID p_light_instance, uint32_t p_cascade, const Cull::Shadow::Cascade &p_new, uint64_t p_frame, uint32_t p_light_count);
 
 	struct VisibilityCullData {
 		uint64_t viewport_mask;

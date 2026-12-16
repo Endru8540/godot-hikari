@@ -2326,6 +2326,15 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 			radius *= texture_size / (texture_size - 2.0); //add a texel by each side
 
+			// Hikari: far cascades get a slightly larger map so it can be reused while the camera moves a little.
+			const bool hikari_cacheable = far_cascade_update_interval > 1 && i > 0 && i >= splits - 2;
+			const real_t core_radius = radius;
+			if (hikari_cacheable) {
+				radius *= 1.06;
+			}
+			cull.shadows[p_shadow_index].cascades[i].hikari_cacheable = hikari_cacheable;
+			cull.shadows[p_shadow_index].cascades[i].hikari_core_radius = core_radius;
+
 			z_min_cam = z_vec.dot(center) - radius;
 
 			{
@@ -2393,8 +2402,39 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].bias_scale = (z_max - z_min_cam);
 			cull.shadows[p_shadow_index].cascades[i].range_begin = z_max - z_vec.dot(p_cam_transform.origin);
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
+			Cull::Shadow::Cascade &hc = cull.shadows[p_shadow_index].cascades[i];
+			hc.hikari_core_radius += soft_shadow_expand;
+			hc.hikari_sphere = Vector3(x_vec.dot(center), y_vec.dot(center), z_vec.dot(center));
+			hc.hikari_box_center = Vector3(x_min_cam + half_x, y_min_cam + half_y, z_vec.dot(center));
+			hc.hikari_box_half = Vector3(half_x, half_y, radius);
+			hc.hikari_z_vec = z_vec;
+			hc.hikari_light_basis = transform.basis;
 		}
 	}
+}
+
+bool RendererSceneCull::_hikari_reuse_cascade(HikariDirectionalCache &r_cache, RID p_light_instance, uint32_t p_cascade, const Cull::Shadow::Cascade &p_new, uint64_t p_frame, uint32_t p_light_count) {
+	HikariCascadeCache &cached = r_cache.cascades[p_cascade];
+	const uint32_t atlas_size = RSG::light_storage->get_directional_light_shadow_size(p_light_instance);
+	bool reuse = p_new.hikari_cacheable && !r_cache.multi_use && cached.valid && cached.cascade.hikari_cacheable;
+	if (reuse) {
+		const Cull::Shadow::Cascade &old = cached.cascade;
+		// Staggered: cascade k re-renders when (frame + k) is a multiple of the interval, never later than that.
+		const bool due = (p_frame + p_cascade) % far_cascade_update_interval == 0 || p_frame - cached.frame >= far_cascade_update_interval;
+		const Vector3 d = (p_new.hikari_sphere - old.hikari_box_center).abs();
+		const real_t r = p_new.hikari_core_radius;
+		reuse = !due && cached.light_count == p_light_count && cached.atlas_size == atlas_size &&
+				old.hikari_light_basis == p_new.hikari_light_basis && old.split == p_new.split &&
+				d.x + r <= old.hikari_box_half.x && d.y + r <= old.hikari_box_half.y && d.z + r <= old.hikari_box_half.z;
+	}
+	if (!reuse) {
+		cached.valid = true;
+		cached.frame = p_frame;
+		cached.light_count = p_light_count;
+		cached.atlas_size = atlas_size;
+		cached.cascade = p_new;
+	}
+	return reuse;
 }
 
 void RendererSceneCull::_hikari_fit_character_shadow(const AABB &p_aabb, const Transform3D &p_light_transform, Projection &r_projection, Transform3D &r_transform, real_t &r_farplane, real_t &r_texel_size) const {
@@ -3569,9 +3609,27 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		// Directional Shadows
 
+		const uint64_t cascade_frame = RSG::rasterizer->get_frame_number();
+		// Read live, so it can be switched while the game runs.
+		far_cascade_update_interval = hikari_far_cascade_cache ? uint32_t(MAX(1, GLOBAL_GET_CACHED(int, "rendering/hikari/shadows/far_cascade_update_interval"))) : 1;
 		for (uint32_t i = 0; i < cull.shadow_count; i++) {
+			HikariDirectionalCache *cascade_cache = nullptr;
+			if (far_cascade_update_interval > 1 && p_reflection_probe.is_null()) {
+				cascade_cache = &hikari_directional_cache[cull.shadows[i].light_instance];
+				if (cascade_cache->setup_frame == cascade_frame) {
+					cascade_cache->multi_use = true;
+				}
+				cascade_cache->setup_frame = cascade_frame;
+			}
 			for (uint32_t j = 0; j < cull.shadows[i].cascade_count; j++) {
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
+				if (cascade_cache && _hikari_reuse_cascade(*cascade_cache, cull.shadows[i].light_instance, j, c, cascade_frame, cull.shadow_count)) {
+					// Keep last map and its transform; only the distance from the camera to the map follows the camera.
+					const Cull::Shadow::Cascade &o = cascade_cache->cascades[j].cascade;
+					const real_t range_begin = o.hikari_z_vec.dot(o.transform.origin) - o.hikari_z_vec.dot(p_camera_data->main_transform.origin);
+					RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, o.projection, o.transform, o.zfar, o.split, j, o.shadow_texel_size, o.bias_scale, range_begin, o.uv_scale);
+					continue;
+				}
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
 				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
@@ -4658,6 +4716,7 @@ RendererSceneCull::RendererSceneCull() {
 		character_shadow_size = Math::nearest_power_of_2_templated(uint32_t(MAX(256, int(GLOBAL_GET("rendering/hikari/shadows/character_shadow_size")))));
 		positional_shadow_update_budget = MAX(0, int(GLOBAL_GET("rendering/hikari/shadows/positional_shadow_updates_per_frame")));
 		positional_shadow_update_interval = MAX(1, int(GLOBAL_GET("rendering/hikari/shadows/positional_shadow_update_interval")));
+		hikari_far_cascade_cache = true;
 	}
 	thread_cull_threshold = MAX(thread_cull_threshold, (uint32_t)WorkerThreadPool::get_singleton()->get_thread_count()); //make sure there is at least one thread per CPU
 	RendererSceneOcclusionCull::HZBuffer::occlusion_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
