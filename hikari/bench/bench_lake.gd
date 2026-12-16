@@ -22,6 +22,12 @@ static func height(x: float, z: float) -> float:
 
 ## Adds the terrain and the water under p_parent; returns them.
 static func build(p_parent: Node, p_ground_color: Color) -> Array[Node3D]:
+	return [build_terrain(p_parent, p_ground_color), build_water(p_parent)]
+
+
+## The ground with the lake bed. It casts no shadows: it is nearly flat, and its many small triangles would be drawn
+## again in every shadow cascade.
+static func build_terrain(p_parent: Node, p_ground_color: Color) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sand := Color(0.78, 0.72, 0.56)
@@ -68,11 +74,15 @@ static func build(p_parent: Node, p_ground_color: Color) -> Array[Node3D]:
 	material.vertex_color_is_srgb = true
 	material.roughness = 0.85
 	terrain.material_override = material
+	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p_parent.add_child(terrain)
+	return terrain
 
+
+static func build_water(p_parent: Node) -> HikariWater:
 	var water := HikariWater.new()
 	water.name = "Lake"
 	water.size = Vector2(OUTER * 2.0 + 1.0, OUTER * 2.0 + 1.0)
 	water.position.y = WATER_LEVEL
 	p_parent.add_child(water)
-	return [terrain, water]
+	return water

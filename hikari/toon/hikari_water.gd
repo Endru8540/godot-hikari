@@ -40,6 +40,7 @@ func _ready() -> void:
 		var new_material := ShaderMaterial.new()
 		new_material.shader = SHADER
 		new_material.set_shader_parameter("waves_anim", WAVES_ANIM)
+		new_material.set_shader_parameter("waves_anim_plain", WAVES_ANIM)
 		new_material.set_shader_parameter("waves_detail", WAVES_DETAIL)
 		material = new_material
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -67,7 +68,7 @@ func _update_quality() -> void:
 		level = Quality.LOW if OS.has_feature("mobile") else Quality.HIGH
 	match level:
 		Quality.LOW:
-			material.set_shader_parameter("ssr_steps", 10)
+			material.set_shader_parameter("ssr_steps", 9)
 			material.set_shader_parameter("ssr_refine_steps", 4)
 			material.set_shader_parameter("fine_detail", false)
 		Quality.MEDIUM:

@@ -20,6 +20,8 @@ shader_type spatial;
 render_mode blend_mix, cull_back, depth_draw_opaque;
 
 uniform sampler2DArray waves_anim : filter_linear_mipmap_anisotropic, repeat_enable;
+// The same animation for caustics on the bottom, without anisotropic filtering (cheaper, not needed there).
+uniform sampler2DArray waves_anim_plain : filter_linear_mipmap, repeat_enable;
 uniform sampler2D waves_detail : filter_linear_mipmap, repeat_enable;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
@@ -88,6 +90,14 @@ vec4 anim(vec2 uv, float time) {
 	float f0 = floor(f);
 	vec4 a = texture(waves_anim, vec3(uv, f0));
 	vec4 b = texture(waves_anim, vec3(uv, mod(f0 + 1.0, ANIM_FRAMES)));
+	return mix(a, b, f - f0);
+}
+
+float anim_caustic(vec2 uv, float time) {
+	float f = fract(time / ANIM_LOOP) * ANIM_FRAMES;
+	float f0 = floor(f);
+	float a = texture(waves_anim_plain, vec3(uv, f0)).b;
+	float b = texture(waves_anim_plain, vec3(uv, mod(f0 + 1.0, ANIM_FRAMES))).b;
 	return mix(a, b, f - f0);
 }
 
@@ -180,12 +190,23 @@ void fragment() {
 	float m1;
 	vec3 n0;
 	vec3 n1;
-	glitter_level(p, glitter_cell * exp2(level0), level0 + 1.0, slope, TIME, fine_detail, n0, m0);
-	glitter_level(p, glitter_cell * exp2(level0 + 1.0), level0 + 2.0, slope, TIME, fine_detail, n1, m1);
+	if (fine_detail) {
+		glitter_level(p, glitter_cell * exp2(level0), level0 + 1.0, slope, TIME, true, n0, m0);
+		glitter_level(p, glitter_cell * exp2(level0 + 1.0), level0 + 2.0, slope, TIME, true, n1, m1);
+		m0 *= 1.0 - level_blend;
+		m1 *= level_blend;
+	} else {
+		// Low-end: the nearest level only (the change of grid size between rings of distance is hidden by the
+		// twinkling).
+		float nearest = floor(level + 0.5);
+		glitter_level(p, glitter_cell * exp2(nearest), nearest + 1.0, slope, TIME, false, n0, m0);
+		n1 = n0;
+		m1 = 0.0;
+	}
 	v_glitter_n0 = normalize((VIEW_MATRIX * vec4(n0, 0.0)).xyz);
 	v_glitter_n1 = normalize((VIEW_MATRIX * vec4(n1, 0.0)).xyz);
-	v_glitter_m0 = m0 * (1.0 - level_blend);
-	v_glitter_m1 = m1 * level_blend;
+	v_glitter_m0 = m0;
+	v_glitter_m1 = m1;
 
 	// What is under the surface.
 	float depth_raw = texture(depth_tex, SCREEN_UV).r;
@@ -215,12 +236,12 @@ void fragment() {
 	if (fine_detail) {
 		// Slight dispersion: the colors focus at slightly different places.
 		vec2 shift = vec2(0.0035, 0.0);
-		caustic = vec3(anim(cp + shift, t).b, anim(cp, t).b, anim(cp - shift, t).b);
+		caustic = vec3(anim_caustic(cp + shift, t), anim_caustic(cp, t), anim_caustic(cp - shift, t));
 	} else {
-		caustic = vec3(anim(cp, t).b);
+		caustic = vec3(anim_caustic(cp, t));
 	}
 	if (fine_detail) {
-		caustic = caustic * 0.8 + vec3(anim(rotate(cp, 1.3) * 1.43 + 0.5, t * 1.2 + 3.1).b) * 0.45;
+		caustic = caustic * 0.8 + vec3(anim_caustic(rotate(cp, 1.3) * 1.43 + 0.5, t * 1.2 + 3.1)) * 0.45;
 	}
 	float under_luma = dot(under, vec3(0.2126, 0.7152, 0.0722));
 	float caustic_amount = caustic_strength * smoothstep(0.02, 0.25, water_depth) * exp(-water_depth * 0.5) * smoothstep(0.05, 0.3, under_luma) * ground_flat * (1.0 - smoothstep(30.0, 70.0, dist));

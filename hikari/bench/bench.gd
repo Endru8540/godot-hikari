@@ -45,6 +45,7 @@ const DIAG_STAGES := [
 const FX_STAGES := [
 	{"id": "fx_buffers", "title": "FX-0. (эффекты) буферы эффектов: разрез кадра, нормали, Hi-Z, скорость", "diagnostic": true},
 	{"id": "fx_taa", "title": "FX-1. (эффекты) TAA вместо MSAA 4x", "diagnostic": true},
+	{"id": "fx_lake_ground", "title": "FX-3. (эффекты) рельеф озера, пока без воды (для сравнения)", "diagnostic": true},
 	{"id": "fx_water", "title": "FX-3. (эффекты) вода: кольцо озера вокруг персонажей", "diagnostic": true},
 	{"id": "fx_atmosphere", "title": "FX-4. (эффекты) атмосфера: небо по физике, дымка с солнцем, низкое солнце", "diagnostic": true},
 	{"id": "fx_sun_rays", "title": "FX-4. (эффекты) лучи солнца", "diagnostic": true},
@@ -351,10 +352,13 @@ func _apply_stage(p_id: String) -> void:
 			# As a mobile game would: TAA replaces MSAA (TAA is Forward+ and Hikari only).
 			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 			get_viewport().use_taa = true
-		"fx_water":
-			# The island of characters gets a ring of water 4.6-9.2 m from the center, which the camera orbits over.
+		"fx_lake_ground":
+			# The island of characters gets a lake bed ring 4.6-9.2 m from the center, which the camera orbits over;
+			# measured alone first, so the next stage shows what the water itself costs.
 			ground.visible = false
-			BenchLake.build(self, (ground.material_override as StandardMaterial3D).albedo_color)
+			BenchLake.build_terrain(self, (ground.material_override as StandardMaterial3D).albedo_color)
+		"fx_water":
+			BenchLake.build_water(self)
 		"fx_atmosphere":
 			# Physical sky of the kit, height haze lit by the sun, aerial perspective; the sun lowered to late
 			# afternoon so it is on screen during part of the orbit.
