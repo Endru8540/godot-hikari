@@ -52,6 +52,11 @@ func _init() -> void:
 		m.set_shader_parameter("map_world_size", WINDOW)
 		m.set_shader_parameter("density", 0.0) # Until the first maps are in.
 		materials[kind] = m
+	# Colours: a deep meadow green with warm tips (the defaults read lime under the warm sun).
+	for kind in ["grass", "grass_far"]:
+		materials[kind].set_shader_parameter("root_color", Color(0.13, 0.3, 0.13))
+		materials[kind].set_shader_parameter("tip_color", Color(0.4, 0.62, 0.22))
+		materials[kind].set_shader_parameter("tip_color_alt", Color(0.66, 0.7, 0.3))
 	materials.spikes.set_shader_parameter("mask_channel", 3)
 	materials.spikes.set_shader_parameter("mask_threshold", 0.5)
 	materials.spikes.set_shader_parameter("mask_gain", 1.0)

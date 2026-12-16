@@ -60,6 +60,8 @@ func _init() -> void:
 		m.set_shader_parameter("noise_map", noise)
 		m.set_shader_parameter("tiling", {"rock": 0.5, "cliff": 0.14, "pebble": 1.2}[kind])
 		m.set_shader_parameter("moss_amount", {"rock": 0.4, "cliff": 0.3, "pebble": 0.2}[kind])
+		m.set_shader_parameter("moss_color", Color(0.3, 0.5, 0.22))
+		m.set_shader_parameter("moss_light", Color(0.46, 0.62, 0.27))
 		materials[kind] = m
 	var terrain := ShaderMaterial.new()
 	terrain.shader = load(DIR + "terrain.gdshader")

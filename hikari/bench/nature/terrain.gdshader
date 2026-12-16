@@ -21,7 +21,7 @@ group_uniforms earth_layer;
 uniform sampler2D dirt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform sampler2D ground_normal : filter_linear_mipmap, repeat_enable, hint_default_black; // RG earth, BA sand
 uniform float dirt_tiling = 0.35;
-uniform vec3 dirt_tint : source_color = vec3(0.8, 0.74, 0.7);
+uniform vec3 dirt_tint : source_color = vec3(1.0, 0.96, 0.9);
 uniform float dirt_normal_strength = 0.8;
 uniform float edge_noise = 0.45;
 uniform float edge_softness = 0.12;

@@ -19,6 +19,7 @@ var _detail := FastNoiseLite.new()
 var _forest := FastNoiseLite.new()
 var _grove := FastNoiseLite.new()
 var _meadow := FastNoiseLite.new()
+var _paths := FastNoiseLite.new()
 
 
 func _init() -> void:
@@ -47,6 +48,11 @@ func _init() -> void:
 	_meadow.frequency = 1.0 / 340.0
 	_meadow.fractal_type = FastNoiseLite.FRACTAL_NONE
 	_meadow.seed = 61
+	# Footpaths: where this noise crosses zero (long winding lines a few hundred metres apart).
+	_paths.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_paths.frequency = 1.0 / 420.0
+	_paths.fractal_octaves = 2
+	_paths.seed = 71
 	nature = BenchNature.new()
 
 
@@ -62,6 +68,12 @@ func forest_at(x: float, z: float, h: float) -> float:
 	return smoothstep(0.02, 0.3, _forest.get_noise_2d(x, z)) * (1.0 - smoothstep(SNOW_HEIGHT - 40.0, SNOW_HEIGHT, h))
 
 
+## Footpath at a point (0..1): winding earth paths across the meadows, fading out on steep and high ground.
+func path_at(x: float, z: float, h: float) -> float:
+	var n := absf(_paths.get_noise_2d(x, z) + _detail.get_noise_2d(x * 4.0, z * 4.0) * 0.012)
+	return (1.0 - smoothstep(0.012, 0.024, n)) * (1.0 - smoothstep(SNOW_HEIGHT - 50.0, SNOW_HEIGHT - 20.0, h))
+
+
 ## Normal of the ground at a point (from heights one metre apart).
 func normal_at(x: float, z: float) -> Vector3:
 	return Vector3(height_at(x - 1.0, z) - height_at(x + 1.0, z), 2.0, height_at(x, z - 1.0) - height_at(x, z + 1.0)).normalized()
@@ -70,16 +82,16 @@ func normal_at(x: float, z: float) -> Vector3:
 ## Grass colour of the ground (sRGB): lush green meadows, warmer yellow-green patches, deeper green in forests.
 func grass_color(x: float, z: float, h: float) -> Color:
 	var m := _meadow.get_noise_2d(x, z) * 0.5 + 0.5
-	var c := Color(0.42, 0.66, 0.27).lerp(Color(0.6, 0.72, 0.3), smoothstep(0.5, 0.9, m))
-	c = c.lerp(Color(0.3, 0.5, 0.24), forest_at(x, z, h) * 0.75)
+	var c := Color(0.36, 0.58, 0.27).lerp(Color(0.54, 0.64, 0.3), smoothstep(0.5, 0.9, m))
+	c = c.lerp(Color(0.26, 0.45, 0.24), forest_at(x, z, h) * 0.75)
 	return c.lerp(Color(0.5, 0.6, 0.42), smoothstep(SNOW_HEIGHT - 50.0, SNOW_HEIGHT, h)) # Alpine.
 
 
 ## Ground layers (earth, rock, sand, snow) at a point with ground normal p_n.
 func ground_weights(x: float, z: float, h: float, p_n: Vector3) -> Color:
-	# Earth: worn patches on meadows, more of it on the forest floor (still mostly grass, as in the references).
-	var patches := smoothstep(0.5, 0.75, _grove.get_noise_2d(x * 3.1 + 500.0, z * 3.1))
-	var earth := forest_at(x, z, h) * 0.35 + patches * 0.75
+	# Earth: footpaths, and a little on the forest floor (still mostly grass, as in the references).
+	var patches := smoothstep(0.55, 0.8, _grove.get_noise_2d(x * 3.1 + 500.0, z * 3.1)) * forest_at(x, z, h)
+	var earth := maxf(path_at(x, z, h), forest_at(x, z, h) * 0.3 + patches * 0.6)
 	var rock := smoothstep(0.82, 0.66, p_n.y)
 	var sand := 0.0 # No sand (the user's call); the layer stays in the shader for shores later.
 	var snow := smoothstep(SNOW_HEIGHT - 10.0, SNOW_HEIGHT + 15.0, h)
@@ -94,8 +106,8 @@ func grass_density(x: float, z: float, h: float, p_n: Vector3) -> float:
 
 ## Where flowers grow among the grass (0..1): in drifts across the meadows, fewer in forests.
 func flower_density(x: float, z: float) -> float:
-	var drift := smoothstep(0.15, 0.55, _meadow.get_noise_2d(x * 2.3 + 900.0, z * 2.3))
-	return drift * (1.0 - forest_at(x, z, height_at(x, z)) * 0.7)
+	var drift := smoothstep(-0.15, 0.3, _meadow.get_noise_2d(x * 2.3 + 900.0, z * 2.3))
+	return (0.3 + 0.7 * drift) * (1.0 - forest_at(x, z, height_at(x, z)) * 0.7) # A sprinkle everywhere, drifts here and there.
 
 
 # A grid of (cells + 1)^2 vertices over [ox, ox + size] x [oz, oz + size] (absolute), in local coordinates, with
@@ -199,7 +211,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		var h := height_at(x, z)
 		if keep_roll < forest_at(x, z, h) * 0.9 + 0.015 and h < SNOW_HEIGHT - 10.0 and h > 3.0:
 			var slope := absf(height_at(x + 1.0, z) - h) + absf(height_at(x, z + 1.0) - h)
-			if slope < 0.75:
+			if slope < 0.75 and path_at(x, z, h) < 0.1:
 				var kind := "broadleaf"
 				var grove := _grove.get_noise_2d(x, z)
 				if h > 80.0 or _continent.get_noise_2d(x, z) > 0.3:
@@ -222,7 +234,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		var h := height_at(x, z)
 		var f := forest_at(x, z, h)
 		# Bushes along forest edges, a few on open meadows.
-		if roll < 0.06 + f * (1.0 - f) * 1.8 and h < SNOW_HEIGHT - 20.0 and h > 3.0:
+		if roll < 0.06 + f * (1.0 - f) * 1.8 and h < SNOW_HEIGHT - 20.0 and h > 3.0 and path_at(x, z, h) < 0.1:
 			result.bush.push_back([Vector3(x, h - 0.05, z), yaw, scale, random])
 	rng.seed = seed_base + 3
 	for t in 10:
