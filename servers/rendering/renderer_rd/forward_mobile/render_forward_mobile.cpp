@@ -3584,6 +3584,11 @@ void RenderForwardMobile::_geometry_instance_add_surface_with_material_chain(Geo
 			material_storage->material_update_dependency(next_pass, &ginstance->data->dependency_tracker);
 		}
 		_geometry_instance_add_surface_with_material(ginstance, p_surface, material, next_pass.get_local_index(), material_storage->material_get_shader_id(next_pass), p_mesh);
+		if (hikari && material->shader_data->unshaded && material->shader_data->cull_mode == RSE::CULL_MODE_FRONT) {
+			// Hikari: an unshaded, front-culled next pass is an inverted-hull outline. The surface it outlines already
+			// casts the shadow; drawing the hull again in every shadow map only doubles the geometry there.
+			ginstance->surface_caches->flags &= ~GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW;
+		}
 	}
 }
 
