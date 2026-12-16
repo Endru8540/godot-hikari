@@ -81,6 +81,7 @@ var orbit_distance := 7.0
 var touches := {} # Touch index -> position, for pinch and two-finger pan.
 var results_text := ""
 var results_panel: PanelContainer
+var results_scroll: ScrollContainer
 var buttons: HBoxContainer
 var results_button: Button
 var resolution_button: Button
@@ -604,11 +605,15 @@ func _finish() -> void:
 		lines.append("GPU по проходам, мс (--gpu-profile):")
 		for r in results:
 			var parts := []
-			for p in r["gpu_passes"].slice(0, 4):
+			for p in r["gpu_passes"].slice(0, 7):
 				parts.push_back("%s %.2f" % [p["name"], p["ms"]])
 			lines.append("%s: %s" % [r["id"], " · ".join(parts)])
 	results_text = "\n".join(lines)
 	hud.text = results_text
+	# Fit the scroll area to the screen, leaving room for the buttons.
+	var screen := get_viewport().get_visible_rect().size
+	results_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	results_scroll.custom_minimum_size = Vector2(min(hud.get_minimum_size().x + 24.0, screen.x - 40.0), min(hud.get_minimum_size().y, screen.y - 110.0))
 	buttons.visible = true
 
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
@@ -638,9 +643,15 @@ func _build_hud() -> void:
 	style.set_content_margin_all(10)
 	panel.add_theme_stylebox_override("panel", style)
 	layer.add_child(panel)
+	# The results can be taller than the screen (profiles): they scroll, by dragging on phones.
+	results_scroll = ScrollContainer.new()
+	# Disabled modes make it grow with the text (during the run); the final results switch to scrolling.
+	results_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	results_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(results_scroll)
 	hud = Label.new()
 	hud.add_theme_font_size_override("font_size", 18)
-	panel.add_child(hud)
+	results_scroll.add_child(hud)
 	results_panel = panel
 
 	# Live numbers while looking around the scene after the run (FPS, GPU time, triangles, draw calls).
