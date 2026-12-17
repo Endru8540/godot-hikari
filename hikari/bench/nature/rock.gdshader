@@ -24,6 +24,12 @@ uniform float blend_sharpness : hint_range(1.0, 16.0) = 4.0;
 uniform float detail_scale : hint_range(1.0, 8.0) = 3.7;
 uniform float detail_mix : hint_range(0.0, 1.0) = 0.45;
 uniform float detail_distance = 35.0;
+// Three similar rocks packed in R, G, B (two normal maps in RG, BA): mixed by world noise. On for the big cliffs only;
+// boulders and pebbles show one rock.
+uniform bool use_variants = false;
+// How much the normal map moves the light/shadow border. Low: the form is lit as one (anime), the map only adds
+// painted relief inside the lit and shaded areas (no blue specks where light grazes a face).
+uniform float normal_light_influence : hint_range(0.0, 1.0) = 0.25;
 
 group_uniforms colors;
 uniform vec3 rock_light : source_color = vec3(0.68, 0.66, 0.61);
@@ -68,6 +74,7 @@ varying float v_cloud;
 varying vec3 v_world;
 varying vec3 v_wnormal;
 varying float v_local_y;
+varying vec3 v_sdir; // Smooth direction from the rock centre: projection weights that agree across face edges.
 
 float cloud_shadow(vec2 xz) {
 	float n = textureLod(noise_map, (xz + hikari_world_origin.xz) / cloud_shadow_scale + TIME * cloud_shadow_speed, 0.0).r;
@@ -80,26 +87,34 @@ void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_local_y = VERTEX.y;
+	v_sdir = (MODEL_MATRIX * vec4(UV.x, UV2.x, UV.y, 0.0)).xyz; // smooth block direction from the mesh
 	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
 	v_cloud = cloud_shadow(v_world.xz);
 }
 
 void fragment() {
 	vec3 n = normalize(v_wnormal);
-	vec3 bw = pow(abs(n), vec3(blend_sharpness));
+	// Projection weights from the smooth direction (faces meeting at an edge get the same mix there, so the texture
+	// runs on across the edge instead of switching to another projection), sharpened a little by the face normal.
+	vec3 wdir = normalize(normalize(v_sdir) * 0.6 + n * 0.4);
+	// ...but never a projection the face runs nearly parallel to (that would stretch the texture into streaks).
+	vec3 bw = pow(abs(wdir), vec3(blend_sharpness)) * smoothstep(vec3(0.3), vec3(0.6), abs(n)) + 1e-4;
 	bw /= (bw.x + bw.y + bw.z);
 	vec3 p = (v_world + hikari_world_origin) * tiling;
 	// Triplanar with a proper tangent frame per projection (texture right / up -> world, also on the faces that
 	// look along -X / -Y / -Z, so bumps are never lit as dents). Godot's UV v runs down the image: v = -up.
-	vec3 sg = vec3(n.x < 0.0 ? -1.0 : 1.0, n.y < 0.0 ? -1.0 : 1.0, n.z < 0.0 ? -1.0 : 1.0);
+	vec3 sg = vec3(wdir.x < 0.0 ? -1.0 : 1.0, wdir.y < 0.0 ? -1.0 : 1.0, wdir.z < 0.0 ? -1.0 : 1.0);
 	vec2 uvx = vec2(-sg.x * p.z, -p.y);
 	vec2 uvy = vec2(p.x, sg.y * p.z);
 	vec2 uvz = vec2(sg.z * p.x, -p.y);
 	// stone_albedo packs three similar rocks (R, G, B), stone_normal two normal maps (RG, BA); large world noise picks the mix
 	vec3 rwm = texture(noise_map, (v_world.xz + hikari_world_origin.xz) / 70.0 + v_world.y / 140.0 + vec2(0.71, 0.13)).rgb;
-	vec3 rw = smoothstep(vec3(0.3), vec3(0.7), rwm) + 0.04;
-	rw *= rw;
-	rw /= rw.x + rw.y + rw.z;
+	vec3 rw = vec3(1.0, 0.0, 0.0);
+	if (use_variants) {
+		rw = smoothstep(vec3(0.3), vec3(0.7), rwm) + 0.04;
+		rw *= rw;
+		rw /= rw.x + rw.y + rw.z;
+	}
 	float a = dot(texture(stone_albedo, uvx).rgb, rw) * bw.x + dot(texture(stone_albedo, uvy).rgb, rw) * bw.y + dot(texture(stone_albedo, uvz).rgb, rw) * bw.z;
 	vec4 sx = texture(stone_normal, uvx);
 	vec4 sy = texture(stone_normal, uvy);
@@ -153,8 +168,12 @@ void fragment() {
 }
 
 void light() {
-	float ndl = dot(NORMAL, LIGHT);
+	// Light and shadow from the rock's form (the face normal); the normal map shades the relief within them.
+	float ndl_form = dot(normalize((VIEW_MATRIX * vec4(v_wnormal, 0.0)).xyz), LIGHT);
+	float ndl_map = dot(NORMAL, LIGHT);
+	float ndl = mix(ndl_form, ndl_map, normal_light_influence);
 	float lit = smoothstep(0.0, terminator_softness, ndl) * ATTENUATION * v_cloud;
 	vec3 tint = mix(shadow_tint, light_tint, lit);
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(shadow_level, 1.0, lit);
+	float relief = clamp(1.0 + (ndl_map - ndl_form) * 0.55, 0.6, 1.3);
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(shadow_level, 1.0, lit) * relief;
 }

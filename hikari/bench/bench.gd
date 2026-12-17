@@ -1164,6 +1164,7 @@ func _finish() -> void:
 	results_scroll.custom_minimum_size = Vector2(min(hud.get_minimum_size().x + 24.0, screen.x - 40.0), min(hud.get_minimum_size().y, screen.y - 110.0))
 	buttons.visible = true
 	if world_mode:
+		_diag_reset() # The last breakdown stage turns ground textures off: back to the full look for play.
 		_set_player_active(false)
 		play_button.visible = true
 		play_exit_button = Button.new()

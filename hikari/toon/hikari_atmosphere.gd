@@ -163,8 +163,9 @@ func _layout_sprites(p_material: ShaderMaterial) -> void:
 		var cell := (6 + rng.randi() % 2) if flat else rng.randi() % 6
 		var base := rng.randf_range(-0.03, 0.0) if flat else rng.randf_range(-0.02, 0.1)
 		var size := rng.randf_range(0.9, 1.6) * (1.0 + base * 6.0) # Higher ones are nearer: bigger.
-		var half_width := 0.045 * size * (1.6 if flat else 1.0)
-		var height := 0.18 * size * (0.55 if flat else 1.0)
+		# Width (turns) and height (sine of elevation) keep the atlas cell's 2:1 shape (wider stretched them flat).
+		var half_width := 0.038 * size * (1.6 if flat else 1.0)
+		var height := 0.22 * size * (0.55 if flat else 1.0)
 		list.push_back([Vector4(rng.randf(), base, half_width, height),
 				Vector4(cell, rng.randf_range(0.02, 0.05), 1.0 if rng.randf() < 0.5 else -1.0, rng.randf_range(0.6, 1.4) * 0.00004)])
 	list.sort_custom(func(a, b): return a[0].y < b[0].y)

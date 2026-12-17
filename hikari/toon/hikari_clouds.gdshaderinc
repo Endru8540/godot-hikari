@@ -133,6 +133,8 @@ vec4 hikari_sprite_clouds(vec3 dir, vec3 sun_dir, float time) {
 		vec4 s = textureLod(cloud_atlas, uv, lod);
 		// Soft edge from the depth into the cloud, inside the painted shape.
 		float alpha = smoothstep(0.0, 1.0, s.b / max(info.y, 1e-3)) * s.a;
+		// Around the sun the clouds thin out to a glowing veil: the sun is never hidden behind a solid cloud.
+		alpha *= mix(1.0, 0.18, smoothstep(0.94, 0.99, v_dot_sun));
 		if (alpha <= 0.002) {
 			continue;
 		}

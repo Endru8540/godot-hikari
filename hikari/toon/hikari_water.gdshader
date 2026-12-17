@@ -32,8 +32,8 @@ const float ANIM_LOOP = 6.4;
 const float ANIM_FRAMES = 64.0;
 
 group_uniforms waves;
-uniform float wave_strength : hint_range(0.0, 1.0) = 0.32; // Slope of the steeper waves.
-uniform float wave_scale : hint_range(0.2, 5.0) = 1.0; // Wavelength multiplier.
+uniform float wave_strength : hint_range(0.0, 1.0) = 0.22; // Slope of the steeper waves.
+uniform float wave_scale : hint_range(0.2, 5.0) = 1.7; // Wavelength multiplier.
 uniform float wave_speed : hint_range(0.0, 2.0) = 0.58; // 1 = physical speed for these wavelengths.
 uniform vec2 flow = vec2(0.0); // Drift in m/s, for rivers only; lakes and ponds keep 0.
 // Added to the world position of the patterns (waves, glitter, caustics): with a floating origin (HikariWorld), the
@@ -42,7 +42,7 @@ uniform vec2 pattern_offset = vec2(0.0);
 
 group_uniforms color;
 uniform vec3 absorption = vec3(0.42, 0.075, 0.055); // Per meter of path; red goes first: turquoise shallows.
-uniform vec3 scatter_color : source_color = vec3(0.02, 0.17, 0.2); // Light scattered by the water body.
+uniform vec3 scatter_color : source_color = vec3(0.04, 0.27, 0.42); // Light scattered by the water body.
 uniform float refraction : hint_range(0.0, 0.2) = 0.035;
 
 group_uniforms caustics;
@@ -50,20 +50,20 @@ uniform float caustic_strength : hint_range(0.0, 4.0) = 1.5;
 uniform float caustic_scale = 1.7; // Larger: bigger caustic cells.
 
 group_uniforms sun;
-uniform float glint_strength : hint_range(0.0, 4.0) = 0.6;
-uniform float glint_roughness : hint_range(0.01, 0.5) = 0.08;
-uniform float glitter_strength : hint_range(0.0, 300.0) = 90.0;
-uniform float glitter_cell = 0.07; // Meters, near the camera; the grid grows to stay a few pixels per facet.
+uniform float glint_strength : hint_range(0.0, 4.0) = 1.4;
+uniform float glint_roughness : hint_range(0.01, 0.5) = 0.16;
+uniform float glitter_strength : hint_range(0.0, 300.0) = 40.0;
+uniform float glitter_cell = 0.14; // Meters, near the camera; the grid grows to stay a few pixels per facet.
 uniform float glitter_spread : hint_range(0.0, 0.6) = 0.2; // How far facets tilt: the width of the glitter path.
-uniform float glitter_cone : hint_range(0.001, 0.05) = 0.009; // Smaller: fewer, sharper glitter points.
-uniform float glitter_star : hint_range(0.0, 1.0) = 0.6;
+uniform float glitter_cone : hint_range(0.001, 0.05) = 0.016; // Smaller: fewer, sharper glitter points.
+uniform float glitter_star : hint_range(0.0, 1.0) = 0.15;
 // The sun path: glints and glitter only in a column toward the sun (as in Genshin), narrow across, long along the view.
 uniform float sun_path_width : hint_range(0.01, 0.5) = 0.11;  // Radians across (azimuth).
 uniform float sun_path_length : hint_range(0.05, 1.5) = 0.5;  // Radians along (elevation of the mirrored ray).
 
 group_uniforms foam;
-uniform float foam_strength : hint_range(0.0, 1.0) = 0.85;
-uniform float foam_edge_width : hint_range(0.0, 0.2) = 0.035; // Water depth (m) of the contact line.
+uniform float foam_strength : hint_range(0.0, 1.0) = 0.6;
+uniform float foam_edge_width : hint_range(0.0, 0.2) = 0.02; // Water depth (m) of the contact line.
 uniform float foam_lines_distance : hint_range(0.0, 2.0) = 0.45; // Water depth (m) where lines start.
 uniform float foam_lines_speed : hint_range(0.0, 2.0) = 0.18;
 uniform vec3 foam_color : source_color = vec3(0.93, 0.97, 0.98);
@@ -147,7 +147,7 @@ void glitter_level(vec2 p, float cell, float seed, vec2 slope, float time, bool 
 	vec2 d = local - center;
 	float aa = max(fwidth(q.x), 1e-4);
 	float radius = mix(0.07, 0.17, tilt.z);
-	float point = 1.0 - smoothstep(radius - aa, radius + aa, length(d));
+	float point = 1.0 - smoothstep(radius * 0.25, radius + aa, length(d)); // soft blob, not a hard dot
 	float star = 0.0;
 	if (stars) {
 		// Thin cross for the facets that are large on screen (more than ~12 pixels per cell).
@@ -175,10 +175,12 @@ void fragment() {
 		// Second scale, 0.37x: time runs 1/sqrt(0.37) faster, as dispersion would have it.
 		vec4 w2 = anim(rotate(p, 2.1) / (ANIM_TILE * 0.37 * wave_scale) + 0.31, t * 1.64 + 2.3);
 		float near = 1.0 - smoothstep(20.0, 60.0, dist);
-		slope = slope * 0.8 + rotate(w2.rg * 2.0 - 1.0, -2.1) * 0.45 * near;
+		slope = slope * 0.85 + rotate(w2.rg * 2.0 - 1.0, -2.1) * 0.25 * near;
 		height = mix(height, w2.a, 0.35);
 	}
 	slope = slope * wave_strength * roughness_patch + (macro.rg * 2.0 - 1.0) * 0.015;
+	// Far water calms down to a smooth glossy surface (as in Genshin: from afar it mirrors the sky softly).
+	slope *= mix(1.0, 0.45, smoothstep(30.0, 250.0, dist));
 	vec3 normal_world = normalize(vec3(-slope.x, 1.0, -slope.y));
 	vec3 normal_view = normalize((VIEW_MATRIX * vec4(normal_world, 0.0)).xyz);
 	v_normal = normal_view;
@@ -352,7 +354,7 @@ void fragment() {
 	EMISSION = (under * transmittance * (1.0 - fresnel) + reflected * fresnel * hit) * keep;
 	// Sky reflection by the environment: F0 2% (SPECULAR 0.354, as F0 = 0.16 * SPECULAR^2); replaced by the traced
 	// reflection where it found an object, and none under foam.
-	SPECULAR = 0.354 * (1.0 - hit) * keep;
+	SPECULAR = 0.45 * (1.0 - hit) * keep; // F0 about 3%: a little more sky sheen than physical (stylized, as in Genshin)
 	ROUGHNESS = 0.05;
 	METALLIC = 0.0;
 	ALPHA = smoothstep(0.0, 0.012, thickness);

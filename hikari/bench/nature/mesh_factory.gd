@@ -602,6 +602,12 @@ static func _rock_block(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3,
 			for p: Vector3 in [sorted[0], sorted[i + 1], sorted[i]]:
 				st.set_normal(pl.normal)
 				st.set_color(Color(clampf(p.y / top, 0.0, 1.0), 1.0, r))
+				# Smooth direction (the normal of the block's ellipsoid): the shader's texture projections follow it,
+				# so the stone pattern runs on across face edges. UV = (x, z), UV2.x = y.
+				var e: = basis.inverse() * (p - c)
+				var sd: = (basis * Vector3(e.x / (hs.x * hs.x), e.y / (hs.y * hs.y), e.z / (hs.z * hs.z))).normalized()
+				st.set_uv(Vector2(sd.x, sd.z))
+				st.set_uv2(Vector2(sd.y, 0.0))
 				st.add_vertex(p)
 
 

@@ -230,12 +230,20 @@ void fragment() {
 		vec2 side_uv = side_x ? vec2(-sgx * tp.z, -tp.y) : vec2(sgz * tp.x, -tp.y);
 		vec3 side_t = side_x ? vec3(0.0, 0.0, -sgx) : vec3(sgz, 0.0, 0.0);
 		float side_w = pow(side_x ? abs(wn.x) : abs(wn.z), 4.0);
+		// The other side plane, blended in where the wall turns through 45 degrees (no seam where they switch).
+		vec2 side2_uv = side_x ? vec2(sgz * tp.x, -tp.y) : vec2(-sgx * tp.z, -tp.y);
+		vec3 side2_t = side_x ? vec3(sgz, 0.0, 0.0) : vec3(0.0, 0.0, -sgx);
+		float side2_w = pow(side_x ? abs(wn.z) : abs(wn.x), 4.0);
+		float k2 = smoothstep(0.05, 1.0, side2_w / max(side_w, 1e-4)) * 0.5;
 		float top_w = pow(abs(wn.y), 4.0);
 		float sum_w = side_w + top_w + 1e-4;
 		vec3 rw = rock_variant_weights(a.xz + a.yy * 0.5);
 		// two placements of the same pack (second one turned and scaled), mixed by noise: no visible tile grid from the air
 		float m2 = smoothstep(0.35, 0.65, nz.b * 0.5 + texture(noise_map, a.xz / 23.0 + a.yy / 31.0).g * 0.5);
 		vec3 sv = mix(texture(stone_albedo, side_uv).rgb, texture(stone_albedo, rot_uv(side_uv)).rgb, m2);
+		if (k2 > 0.0) {
+			sv = mix(sv, mix(texture(stone_albedo, side2_uv).rgb, texture(stone_albedo, rot_uv(side2_uv)).rgb, m2), k2);
+		}
 		float s_side = dot(sv, rw);
 		float s_top = dot(mix(texture(stone_albedo, tp.xz).rgb, texture(stone_albedo, tile_uv2(tp.xz)).rgb, step(0.5, v_tile)), rw);
 		float s = (s_side * side_w + s_top * top_w) / sum_w;
@@ -255,7 +263,13 @@ void fragment() {
 			vec4 ntp = texture(stone_normal, tp.xz);
 			vec2 ts = mix(nsd.rg, nsd.ba, rw.y) * 2.0 - 1.0;
 			vec2 tt = mix(ntp.rg, ntp.ba, rw.y) * 2.0 - 1.0;
-			vec3 tn = (side_t * ts.x + vec3(0.0, 1.0, 0.0) * ts.y) * side_w + vec3(tt.x, 0.0, -tt.y) * top_w;
+			vec3 side_n = side_t * ts.x + vec3(0.0, 1.0, 0.0) * ts.y;
+			if (k2 > 0.0) {
+				vec4 nsd2 = texture(stone_normal, side2_uv);
+				vec2 ts2 = mix(nsd2.rg, nsd2.ba, rw.y) * 2.0 - 1.0;
+				side_n = mix(side_n, side2_t * ts2.x + vec3(0.0, 1.0, 0.0) * ts2.y, k2);
+			}
+			vec3 tn = side_n * side_w + vec3(tt.x, 0.0, -tt.y) * top_w;
 			if (dfade > 0.01) {
 				vec4 nd = texture(stone_normal, dside);
 				vec2 td = mix(nd.rg, nd.ba, rw.y) * 2.0 - 1.0;
@@ -263,6 +277,12 @@ void fragment() {
 			}
 			n_pert += tn / sum_w * rock_normal_strength * wr * detail;
 		}
+	}
+	// Under water no grass shows: the bed turns to pale silt (a grass-green bed made the shallows neon green).
+	float submerged = smoothstep(water_level - 0.05, water_level - 0.6, a.y) * (1.0 - v_weights.g);
+	if (submerged > 0.0) {
+		vec3 silt = vec3(0.62, 0.57, 0.42) * (0.9 + nz.r * 0.2);
+		col = mix(col, mix(silt, col, v_weights.b * 0.6), submerged);
 	}
 	// Snow on peaks, settling on the flatter parts.
 	if (v_weights.a > 0.02) {
