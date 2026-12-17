@@ -69,6 +69,7 @@ func _init() -> void:
 		m.set_shader_parameter("moss_amount", {"rock": 0.4, "cliff": 0.3, "pebble": 0.2}[kind])
 		m.set_shader_parameter("moss_color", Color(0.3, 0.5, 0.22))
 		m.set_shader_parameter("moss_light", Color(0.46, 0.62, 0.27))
+		m.set_shader_parameter("moss_min_height", 4.4) # BenchWorld.WATER_LEVEL + a little: wet rock at the waterline, none under water
 		materials[kind] = m
 	# Props: wood (fences, logs), mushrooms, reeds; ferns; ruins of old stone.
 	var prop: Shader = load(DIR + "prop.gdshader")

@@ -139,6 +139,19 @@ vec2 normal_tiled(sampler2D t, vec2 uv, float k, bool ba) {
 	return mix(n1, n2, k);
 }
 
+// Rock variants: stone_albedo holds three similar rocks in R, G, B; stone_normal holds two normal maps (RG, BA).
+// Which variant shows is chosen by large world noise, so walls never repeat one tile.
+vec3 rock_variant_weights(vec2 p) {
+	vec3 m = texture(noise_map, p / 70.0 + vec2(0.71, 0.13)).rgb;
+	vec3 w = smoothstep(vec3(0.3), vec3(0.7), m) + 0.04;
+	w *= w;
+	return w / (w.x + w.y + w.z);
+}
+
+vec2 rot_uv(vec2 uv) {
+	return mat2(vec2(0.6, 0.8), vec2(-0.8, 0.6)) * uv * 0.71 + vec2(0.29, 0.53);
+}
+
 vec3 sparkle_hash(vec2 p) {
 	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
 	q += dot(q, q.yxz + 33.33);
@@ -219,22 +232,33 @@ void fragment() {
 		float side_w = pow(side_x ? abs(wn.x) : abs(wn.z), 4.0);
 		float top_w = pow(abs(wn.y), 4.0);
 		float sum_w = side_w + top_w + 1e-4;
-		float s = (texture(stone_albedo, side_uv).r * side_w + grey_tiled(stone_albedo, tp.xz, v_tile) * top_w) / sum_w;
+		vec3 rw = rock_variant_weights(a.xz + a.yy * 0.5);
+		// two placements of the same pack (second one turned and scaled), mixed by noise: no visible tile grid from the air
+		float m2 = smoothstep(0.35, 0.65, nz.b * 0.5 + texture(noise_map, a.xz / 23.0 + a.yy / 31.0).g * 0.5);
+		vec3 sv = mix(texture(stone_albedo, side_uv).rgb, texture(stone_albedo, rot_uv(side_uv)).rgb, m2);
+		float s_side = dot(sv, rw);
+		float s_top = dot(mix(texture(stone_albedo, tp.xz).rgb, texture(stone_albedo, tile_uv2(tp.xz)).rgb, step(0.5, v_tile)), rw);
+		float s = (s_side * side_w + s_top * top_w) / sum_w;
 		// the same rock ~3.7x finer on the walls up close (no blurry giant tiles next to the camera)
 		float dfade = (1.0 - smoothstep(20.0, 40.0, dist)) * side_w / sum_w;
 		vec2 dside = side_uv * 3.7 + vec2(0.37, 0.61);
 		if (dfade > 0.01) {
-			s = mix(s, s + (texture(stone_albedo, dside).r - 0.5) * 0.9, dfade * 0.45);
+			s = mix(s, s + (dot(texture(stone_albedo, dside).rgb, rw) - 0.5) * 0.9, dfade * 0.45);
 		}
+		// broad light/dark bands across big walls, like weathering
+		s = clamp(s + (texture(noise_map, vec2(a.x + a.z, a.y * 2.5) / 55.0).r - 0.5) * 0.22, 0.0, 1.0);
 		vec3 rc = mix(rock_dark, rock_color, smoothstep(0.35, 0.75, s));
 		float wr = blend_edge(v_weights.g, nz.b, s);
 		col = mix(col, rc, wr);
 		if (detail > 0.0) {
-			vec2 ts = texture(stone_normal, side_uv).xy * 2.0 - 1.0;
-			vec2 tt = texture(stone_normal, tp.xz).xy * 2.0 - 1.0;
+			vec4 nsd = texture(stone_normal, side_uv);
+			vec4 ntp = texture(stone_normal, tp.xz);
+			vec2 ts = mix(nsd.rg, nsd.ba, rw.y) * 2.0 - 1.0;
+			vec2 tt = mix(ntp.rg, ntp.ba, rw.y) * 2.0 - 1.0;
 			vec3 tn = (side_t * ts.x + vec3(0.0, 1.0, 0.0) * ts.y) * side_w + vec3(tt.x, 0.0, -tt.y) * top_w;
 			if (dfade > 0.01) {
-				vec2 td = texture(stone_normal, dside).xy * 2.0 - 1.0;
+				vec4 nd = texture(stone_normal, dside);
+				vec2 td = mix(nd.rg, nd.ba, rw.y) * 2.0 - 1.0;
 				tn += (side_t * td.x + vec3(0.0, 1.0, 0.0) * td.y) * dfade * 0.45 * sum_w;
 			}
 			n_pert += tn / sum_w * rock_normal_strength * wr * detail;

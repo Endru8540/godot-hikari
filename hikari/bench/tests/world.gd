@@ -47,9 +47,10 @@ func _ready() -> void:
 	var atmosphere := HikariAtmosphere.new()
 	atmosphere.sun = sun
 	atmosphere.world_environment = we
-	atmosphere.time_of_day = 10.5
+	atmosphere.time_of_day = float(OS.get_environment("WORLD_TOD")) if OS.get_environment("WORLD_TOD") != "" else 10.5
 	atmosphere.haze_distance = 3500.0
 	add_child(atmosphere)
+	print("WORLD sun dir ", atmosphere.sun_direction())
 	cam = Camera3D.new()
 	cam.far = 5000.0
 	add_child(cam)
@@ -71,6 +72,9 @@ func _ready() -> void:
 	lakes.world = world
 	lakes.level = BenchWorld.WATER_LEVEL
 	add_child(lakes)
+	lakes.visible = OS.get_environment("WATER_HIDE") == ""
+	if OS.get_environment("WATER_DEBUG") != "":
+		lakes.material.set_shader_parameter("debug_view", int(OS.get_environment("WATER_DEBUG")))
 	grass = BenchGrass.new()
 	grass.world = world
 	grass.source = source

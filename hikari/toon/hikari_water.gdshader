@@ -57,6 +57,9 @@ uniform float glitter_cell = 0.07; // Meters, near the camera; the grid grows to
 uniform float glitter_spread : hint_range(0.0, 0.6) = 0.2; // How far facets tilt: the width of the glitter path.
 uniform float glitter_cone : hint_range(0.001, 0.05) = 0.009; // Smaller: fewer, sharper glitter points.
 uniform float glitter_star : hint_range(0.0, 1.0) = 0.6;
+// The sun path: glints and glitter only in a column toward the sun (as in Genshin), narrow across, long along the view.
+uniform float sun_path_width : hint_range(0.01, 0.5) = 0.11;  // Radians across (azimuth).
+uniform float sun_path_length : hint_range(0.05, 1.5) = 0.5;  // Radians along (elevation of the mirrored ray).
 
 group_uniforms foam;
 uniform float foam_strength : hint_range(0.0, 1.0) = 0.85;
@@ -68,7 +71,10 @@ uniform vec3 foam_color : source_color = vec3(0.93, 0.97, 0.98);
 group_uniforms reflection;
 uniform int ssr_steps : hint_range(0, 64) = 24;
 uniform int ssr_refine_steps : hint_range(0, 10) = 6;
-uniform float ssr_max_distance = 60.0;
+uniform float ssr_max_distance = 45.0;
+uniform float reflection_fade_start = 22.0; // Meters from the camera: object reflections fade out from here...
+uniform float reflection_fade_end = 65.0;   // ...to here; farther water shows only the sky (no long smears).
+uniform float missing_bottom_depth = 3.5;   // Path (m) used where the bottom is not drawn yet (a chunk still loading).
 uniform float reflection_distortion : hint_range(0.0, 0.3) = 0.12;
 uniform float ssr_min_fresnel : hint_range(0.0, 0.2) = 0.03; // Below this the traced reflection is invisible: skipped.
 uniform float sky_reflection_waves : hint_range(0.0, 1.0) = 0.8; // How much the waves bend the sky reflection.
@@ -77,6 +83,7 @@ uniform int debug_view = 0; // 1: reflection hits, 2: glitter facets, 3: water d
 
 varying vec3 v_normal;
 varying float v_glint_roughness;
+varying vec3 v_up;
 varying vec3 v_glitter_n0;
 varying float v_glitter_m0;
 varying vec3 v_glitter_n1;
@@ -176,6 +183,7 @@ void fragment() {
 	vec3 normal_view = normalize((VIEW_MATRIX * vec4(normal_world, 0.0)).xyz);
 	v_normal = normal_view;
 	vec3 up_view = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+	v_up = up_view;
 	// The environment reflects the sky along NORMAL. Facets whose reflection would dip below the horizon (they would
 	// pick the dark ground of the sky as specks; in reality they see more water) are bent back toward flat.
 	vec3 sky_normal = normalize(mix(up_view, normal_view, sky_reflection_waves));
@@ -230,7 +238,9 @@ void fragment() {
 	vec3 under = textureLod(screen_tex, refract_uv, 0.0).rgb;
 	vec3 bottom_world = (INV_VIEW_MATRIX * vec4(refract_bottom, 1.0)).xyz;
 	float water_depth = max(world.y - bottom_world.y, 0.0);
-	float path = refract_depth <= 0.0 ? 1000.0 : length(refract_bottom - VERTEX);
+	// No bottom behind the water (sky in the depth): a terrain chunk is still loading, or the view goes past the
+	// loaded world. Near: a moderate depth (no dark squares popping in and out while chunks load); far: deep.
+	float path = refract_depth <= 0.0 ? mix(missing_bottom_depth, 1000.0, smoothstep(300.0, 900.0, dist)) : length(refract_bottom - VERTEX);
 
 	// Caustics, from the same animation (two placements so the tile never shows), on flat lit bottoms.
 	vec3 ground_normal = normalize(cross(dFdy(ground_world), dFdx(ground_world)));
@@ -280,7 +290,8 @@ void fragment() {
 	vec3 ray = reflect(normalize(VERTEX), up_view);
 	float hit = 0.0;
 	vec3 reflected = vec3(0.0);
-	if (ssr_steps > 0 && fresnel > ssr_min_fresnel) {
+	float reflection_near = 1.0 - smoothstep(reflection_fade_start, reflection_fade_end, dist);
+	if (ssr_steps > 0 && fresnel > ssr_min_fresnel && reflection_near > 0.0) {
 		// The ray is a straight line in clip space too: clip(d) = c0 + d * cd, so no matrix per step.
 		vec4 c0 = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 		vec4 cd = PROJECTION_MATRIX * vec4(ray, 0.0);
@@ -322,13 +333,13 @@ void fragment() {
 			vec4 hc = c0 + cd * b;
 			vec2 huv = hc.xy / hc.w * 0.5 + 0.5;
 			float hz = view_z(huv, texture(depth_tex, huv).r, INV_PROJECTION_MATRIX);
-			if (hz - (VERTEX.z + ray.z * b) < max(0.25, (b - a) * 1.5 + b * 0.03)) {
+			if (hz - (VERTEX.z + ray.z * b) < max(0.15, (b - a) * 1.2 + b * 0.012)) { // tight: rays passing behind thin objects are not hits
 				// Ripple the reflection like a planar reflection: the waves shift where it is read.
 				vec2 ruv = clamp(huv + normal_view.xz * vec2(1.0, -1.0) * reflection_distortion / (1.0 + dist * 0.015), vec2(0.0), vec2(1.0));
 				if (view_z(ruv, texture(depth_tex, ruv).r, INV_PROJECTION_MATRIX) < VERTEX.z) {
 					vec2 edge2 = min(huv, 1.0 - huv);
 					// Fades in above ssr_min_fresnel, so the skipped zone has no visible border.
-					hit = smoothstep(0.0, 0.06, min(edge2.x, edge2.y)) * (1.0 - smoothstep(0.7, 1.0, b / ssr_max_distance)) * smoothstep(ssr_min_fresnel, ssr_min_fresnel * 1.8, fresnel);
+					hit = smoothstep(0.0, 0.06, min(edge2.x, edge2.y)) * (1.0 - smoothstep(0.45, 1.0, b / ssr_max_distance)) * smoothstep(ssr_min_fresnel, ssr_min_fresnel * 1.8, fresnel) * reflection_near;
 					reflected = textureLod(screen_tex, ruv, 0.0).rgb;
 				}
 				break;
@@ -374,13 +385,24 @@ void light() {
 	float vis = 0.5 / (n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2) + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2) + 1e-5);
 	float glint = min(d * vis * fresnel * n_dot_l, 50.0) * glint_strength;
 
+	// Sun path: where the flat water would mirror the sun. Across: the azimuth difference; along: the elevation
+	// difference of the mirrored view ray. Glints and glitter stay in this column toward the sun.
+	vec3 up = normalize(v_up);
+	vec3 mirrored = reflect(-VIEW, up);
+	vec3 m_flat = mirrored - up * dot(mirrored, up);
+	vec3 l_flat = LIGHT - up * dot(LIGHT, up);
+	float across = acos(clamp(dot(normalize(m_flat + 1e-5), normalize(l_flat + 1e-5)), -1.0, 1.0)) * length(l_flat);
+	float along = asin(clamp(dot(mirrored, up), -1.0, 1.0)) - asin(clamp(dot(LIGHT, up), -1.0, 1.0));
+	float sun_path = exp(-pow(across / sun_path_width, 2.0) - pow(along / sun_path_length, 2.0));
+	glint *= mix(0.15, 1.0, sun_path);
+
 	// Glitter: a facet lights when it mirrors the sun into the eye.
 	float glitter = 0.0;
 	if (LIGHT_IS_DIRECTIONAL) {
 		float cone = cos(glitter_cone);
 		float cone_out = cos(glitter_cone * 1.8);
 		glitter = smoothstep(cone_out, cone, dot(v_glitter_n0, h)) * v_glitter_m0 + smoothstep(cone_out, cone, dot(v_glitter_n1, h)) * v_glitter_m1;
-		glitter *= glitter_strength * fresnel * smoothstep(0.0, 0.1, n_dot_l);
+		glitter *= glitter_strength * fresnel * smoothstep(0.0, 0.1, n_dot_l) * smoothstep(0.02, 0.35, sun_path);
 	}
 	SPECULAR_LIGHT += (glint + glitter) * (1.0 - v_foam) * ATTENUATION * LIGHT_COLOR / PI;
 }

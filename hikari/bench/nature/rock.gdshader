@@ -39,6 +39,7 @@ uniform vec3 moss_color : source_color = vec3(0.42, 0.66, 0.27);
 uniform vec3 moss_light : source_color = vec3(0.62, 0.80, 0.32);
 uniform float moss_amount : hint_range(-1.0, 1.0) = 0.32;       // порог по normal.y
 uniform float moss_softness : hint_range(0.01, 0.5) = 0.08;
+uniform float moss_min_height = -10000.0; // World height (absolute) below which no moss grows: lake and river beds.
 
 group_uniforms lighting;
 uniform vec3 light_tint : source_color = vec3(1.0, 0.95, 0.84);
@@ -94,10 +95,18 @@ void fragment() {
 	vec2 uvx = vec2(-sg.x * p.z, -p.y);
 	vec2 uvy = vec2(p.x, sg.y * p.z);
 	vec2 uvz = vec2(sg.z * p.x, -p.y);
-	float a = texture(stone_albedo, uvx).r * bw.x + texture(stone_albedo, uvy).r * bw.y + texture(stone_albedo, uvz).r * bw.z;
-	vec2 nx = texture(stone_normal, uvx).xy * 2.0 - 1.0;
-	vec2 ny = texture(stone_normal, uvy).xy * 2.0 - 1.0;
-	vec2 nz = texture(stone_normal, uvz).xy * 2.0 - 1.0;
+	// stone_albedo packs three similar rocks (R, G, B), stone_normal two normal maps (RG, BA); large world noise picks the mix
+	vec3 rwm = texture(noise_map, (v_world.xz + hikari_world_origin.xz) / 70.0 + v_world.y / 140.0 + vec2(0.71, 0.13)).rgb;
+	vec3 rw = smoothstep(vec3(0.3), vec3(0.7), rwm) + 0.04;
+	rw *= rw;
+	rw /= rw.x + rw.y + rw.z;
+	float a = dot(texture(stone_albedo, uvx).rgb, rw) * bw.x + dot(texture(stone_albedo, uvy).rgb, rw) * bw.y + dot(texture(stone_albedo, uvz).rgb, rw) * bw.z;
+	vec4 sx = texture(stone_normal, uvx);
+	vec4 sy = texture(stone_normal, uvy);
+	vec4 sz = texture(stone_normal, uvz);
+	vec2 nx = mix(sx.rg, sx.ba, rw.y) * 2.0 - 1.0;
+	vec2 ny = mix(sy.rg, sy.ba, rw.y) * 2.0 - 1.0;
+	vec2 nz = mix(sz.rg, sz.ba, rw.y) * 2.0 - 1.0;
 	vec3 tn = (vec3(0.0, 0.0, -sg.x) * nx.x + vec3(0.0, 1.0, 0.0) * nx.y) * bw.x
 		+ (vec3(1.0, 0.0, 0.0) * ny.x + vec3(0.0, 0.0, -sg.y) * ny.y) * bw.y
 		+ (vec3(sg.z, 0.0, 0.0) * nz.x + vec3(0.0, 1.0, 0.0) * nz.y) * bw.z;
@@ -115,8 +124,9 @@ void fragment() {
 			duv = uvz; dt = vec3(sg.z, 0.0, 0.0); db = vec3(0.0, 1.0, 0.0);
 		}
 		duv = duv * detail_scale + vec2(0.37, 0.61);
-		float da = texture(stone_albedo, duv).r;
-		vec2 dn = texture(stone_normal, duv).xy * 2.0 - 1.0;
+		float da = dot(texture(stone_albedo, duv).rgb, rw);
+		vec4 dns = texture(stone_normal, duv);
+		vec2 dn = mix(dns.rg, dns.ba, rw.y) * 2.0 - 1.0;
 		a = mix(a, a + (da - 0.5) * 0.9, dfade);
 		tn += (dt * dn.x + db * dn.y) * dfade;
 	}
@@ -131,6 +141,7 @@ void fragment() {
 	// мох/трава на верхних гранях
 	float up = n.y + (nzs.a - 0.5) * 0.35 + (a - 0.5) * 0.15;
 	float moss = smoothstep(1.0 - moss_amount - moss_softness, 1.0 - moss_amount + moss_softness, up);
+	moss *= smoothstep(moss_min_height - 0.4, moss_min_height + 0.4, v_world.y + hikari_world_origin.y);
 	col = mix(col, mix(moss_color, moss_light, nzs.r), moss);
 
 	col *= 1.0 - ao_strength * (1.0 - smoothstep(0.0, ao_height, v_local_y));
