@@ -124,8 +124,8 @@ def make_dirt():
 
     # Stones: shadow, body, lower rim, top light.
     stones = []
-    for i in range(70):
-        r = rng.uniform(3.0, 11.0) if i < 55 else rng.uniform(1.5, 3.0)
+    for i in range(30):   # few, small and flat: big shiny pebbles read as bubbles
+        r = rng.uniform(2.5, 6.0) if i < 18 else rng.uniform(1.2, 2.4)
         stones.append((rng.uniform(0, N), rng.uniform(0, N), r, rng.uniform(0, math.pi), rng.uniform(0.6, 0.95), rng.uniform(0.85, 1.1)))
     layers = []
     for layer in range(4):
@@ -140,7 +140,7 @@ def make_dirt():
                     ctx.scale(r * 1.15, r * squash * 1.15)
                     ctx.arc(0, 0, 1, 0, 2 * math.pi)
                     ctx.restore()
-                    ctx.set_source_rgba(0.35, 0.25, 0.18, 0.35)
+                    ctx.set_source_rgba(0.35, 0.25, 0.18, 0.18)
                     ctx.fill()
                     return
                 ctx.translate(px, py)
@@ -149,15 +149,15 @@ def make_dirt():
                 if layer == 1:  # Lower rim (whole body in the dark tone).
                     ctx.arc(0, 0, 1, 0, 2 * math.pi)
                     ctx.restore()
-                    ctx.set_source_rgba(0.46 * tone, 0.42 * tone, 0.38 * tone, 1.0)
+                    ctx.set_source_rgba(0.5 * tone, 0.44 * tone, 0.37 * tone, 1.0)
                 elif layer == 2:  # Body, shifted up: the dark shows as a rim below.
                     ctx.arc(0, -0.16, 0.86, 0, 2 * math.pi)
                     ctx.restore()
-                    ctx.set_source_rgba(0.62 * tone, 0.57 * tone, 0.5 * tone, 1.0)
+                    ctx.set_source_rgba(0.6 * tone, 0.53 * tone, 0.44 * tone, 1.0)
                 else:  # Top light.
                     ctx.arc(-0.18, -0.38, 0.45, 0, 2 * math.pi)
                     ctx.restore()
-                    ctx.set_source_rgba(0.76 * tone, 0.72 * tone, 0.64 * tone, 0.55)
+                    ctx.set_source_rgba(0.72 * tone, 0.66 * tone, 0.56 * tone, 0.3)
                 ctx.fill()
             wrapped(stone, x, y, 30)
         layers.append(surface_to_rgba(s))

@@ -65,7 +65,8 @@ func _update_quality() -> void:
 		return
 	var level := quality
 	if level == Quality.AUTO:
-		level = Quality.LOW if OS.has_feature("mobile") else Quality.HIGH
+		# Phones get MEDIUM: LOW (one glitter level, one caustic layer) shows the patterns repeat; LOW stays for weak GPUs.
+		level = Quality.MEDIUM if OS.has_feature("mobile") else Quality.HIGH
 	match level:
 		Quality.LOW:
 			material.set_shader_parameter("ssr_steps", 9)

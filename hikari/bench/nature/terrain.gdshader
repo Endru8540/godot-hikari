@@ -37,6 +37,9 @@ group_uniforms sand_layer;
 uniform sampler2D sand_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform float sand_tiling = 0.25;
 uniform float sand_normal_strength = 0.6;
+// Under water the bottom shows through: ripples and glints fade with depth (a shallow bed full of identical ripples
+// reads as tiling), and a large patch field breaks the ripples up everywhere.
+uniform float water_level = 4.0;
 
 group_uniforms rock_layer;
 uniform sampler2D stone_albedo : filter_linear_mipmap, repeat_enable, hint_default_white;
@@ -192,11 +195,16 @@ void fragment() {
 	if (v_weights.b > 0.02) {
 		vec3 sa = tex_tiled(sand_albedo, a.xz * sand_tiling, v_tile).rgb;
 		float ws = blend_edge(v_weights.b, nz.g, sa.r);
-		v_sand = ws * (1.0 - smoothstep(sparkle_distance * 0.6, sparkle_distance, dist));
+		float depth = water_level - a.y;
+		float wet = smoothstep(-0.4, 0.3, depth);
+		float deep = smoothstep(0.2, 2.2, depth);
+		v_sand = ws * (1.0 - smoothstep(sparkle_distance * 0.6, sparkle_distance, dist)) * (1.0 - wet);
+		sa *= mix(1.0, 0.86, wet * (1.0 - deep));   // wet sand at the waterline
 		col = mix(col, sa, ws);
 		if (detail > 0.0) {
+			float ripples = smoothstep(0.25, 0.75, texture(noise_map, a.xz / 34.0 + vec2(0.31, 0.77)).b) * 0.75 + 0.25;
 			vec2 nn = normal_tiled(ground_normal, a.xz * sand_tiling, v_tile, true);
-			n_pert += vec3(nn.x, 0.0, -nn.y) * sand_normal_strength * ws * detail;
+			n_pert += vec3(nn.x, 0.0, -nn.y) * sand_normal_strength * ws * detail * ripples * (1.0 - deep * 0.85);
 		}
 	}
 	// Rock on slopes: biplanar (the top plane and the steeper of the two side planes), 2 samples instead of 3.
@@ -212,6 +220,12 @@ void fragment() {
 		float top_w = pow(abs(wn.y), 4.0);
 		float sum_w = side_w + top_w + 1e-4;
 		float s = (texture(stone_albedo, side_uv).r * side_w + grey_tiled(stone_albedo, tp.xz, v_tile) * top_w) / sum_w;
+		// the same rock ~3.7x finer on the walls up close (no blurry giant tiles next to the camera)
+		float dfade = (1.0 - smoothstep(20.0, 40.0, dist)) * side_w / sum_w;
+		vec2 dside = side_uv * 3.7 + vec2(0.37, 0.61);
+		if (dfade > 0.01) {
+			s = mix(s, s + (texture(stone_albedo, dside).r - 0.5) * 0.9, dfade * 0.45);
+		}
 		vec3 rc = mix(rock_dark, rock_color, smoothstep(0.35, 0.75, s));
 		float wr = blend_edge(v_weights.g, nz.b, s);
 		col = mix(col, rc, wr);
@@ -219,6 +233,10 @@ void fragment() {
 			vec2 ts = texture(stone_normal, side_uv).xy * 2.0 - 1.0;
 			vec2 tt = texture(stone_normal, tp.xz).xy * 2.0 - 1.0;
 			vec3 tn = (side_t * ts.x + vec3(0.0, 1.0, 0.0) * ts.y) * side_w + vec3(tt.x, 0.0, -tt.y) * top_w;
+			if (dfade > 0.01) {
+				vec2 td = texture(stone_normal, dside).xy * 2.0 - 1.0;
+				tn += (side_t * td.x + vec3(0.0, 1.0, 0.0) * td.y) * dfade * 0.45 * sum_w;
+			}
 			n_pert += tn / sum_w * rock_normal_strength * wr * detail;
 		}
 	}

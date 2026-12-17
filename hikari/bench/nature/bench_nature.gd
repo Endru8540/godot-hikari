@@ -31,7 +31,7 @@ func _init() -> void:
 	var leaves := {
 		"broadleaf": {"leaf_texture": "leaf_spray_broad.png", "leaf_dark": Color(0.07, 0.3, 0.22), "leaf_mid": Color(0.2, 0.52, 0.24), "leaf_light": Color(0.56, 0.8, 0.28)},
 		"conifer": {"leaf_texture": "leaf_spray_fir.png", "twig_color": Color(0.1, 0.24, 0.2), "leaf_dark": Color(0.03, 0.2, 0.21), "leaf_mid": Color(0.08, 0.33, 0.3), "leaf_light": Color(0.27, 0.54, 0.4), "tree_height": 9.0, "subsurface_strength": 0.9, "rim_strength": 0.2},
-		"blossom": {"leaf_texture": "leaf_spray_blossom.png", "leaf_dark": Color(0.8, 0.45, 0.64), "leaf_mid": Color(0.97, 0.66, 0.8), "leaf_light": Color(1.0, 0.84, 0.9), "twig_color": Color(0.36, 0.22, 0.24), "shadow_tint": Color(0.68, 0.6, 0.78), "subsurface_color": Color(1.0, 0.82, 0.9), "subsurface_strength": 1.2},
+		"blossom": {"leaf_texture": "leaf_spray_blossom.png", "leaf_dark": Color(0.76, 0.44, 0.6), "leaf_mid": Color(0.93, 0.63, 0.76), "leaf_light": Color(0.97, 0.78, 0.85), "twig_color": Color(0.36, 0.22, 0.24), "shadow_tint": Color(0.7, 0.62, 0.76), "subsurface_color": Color(1.0, 0.78, 0.86), "subsurface_strength": 0.5, "leaf_normal_strength": 0.35, "rim_strength": 0.06},
 		"autumn": {"leaf_texture": "leaf_spray_ginkgo.png", "leaf_dark": Color(0.78, 0.46, 0.05), "leaf_mid": Color(0.98, 0.74, 0.08), "leaf_light": Color(0.99, 0.88, 0.3), "shadow_tint": Color(0.6, 0.5, 0.7), "subsurface_color": Color(1.0, 0.85, 0.35), "subsurface_strength": 1.8},
 		"bush": {"leaf_texture": "leaf_spray_round.png", "leaf_dark": Color(0.16, 0.42, 0.2), "leaf_mid": Color(0.34, 0.64, 0.26), "leaf_light": Color(0.66, 0.86, 0.34), "sway_strength": 0.05, "tree_height": 1.6},
 	}
@@ -61,10 +61,11 @@ func _init() -> void:
 		m.set_shader_parameter("stone_albedo", load(DIR + "stone_albedo.png"))
 		m.set_shader_parameter("stone_normal", load(DIR + "stone_normal.png"))
 		m.set_shader_parameter("noise_map", noise)
-		m.set_shader_parameter("tiling", {"rock": 0.16, "cliff": 0.1, "pebble": 0.45}[kind])
-		m.set_shader_parameter("rock_light", Color(0.72, 0.68, 0.6) if kind == "cliff" else Color(0.66, 0.62, 0.55))
-		m.set_shader_parameter("texture_contrast", 0.85)
-		m.set_shader_parameter("rock_dark", Color(0.5, 0.52, 0.58) if kind == "cliff" else Color(0.44, 0.47, 0.54))
+		m.set_shader_parameter("tiling", {"rock": 0.14, "cliff": 0.08, "pebble": 0.35}[kind])
+		m.set_shader_parameter("rock_light", Color(0.66, 0.62, 0.55) if kind == "cliff" else Color(0.62, 0.58, 0.51))
+		m.set_shader_parameter("texture_contrast", 1.1)
+		m.set_shader_parameter("crack_color", Color(0.28, 0.26, 0.27))
+		m.set_shader_parameter("rock_dark", Color(0.36, 0.35, 0.36) if kind == "cliff" else Color(0.33, 0.32, 0.33))
 		m.set_shader_parameter("moss_amount", {"rock": 0.4, "cliff": 0.3, "pebble": 0.2}[kind])
 		m.set_shader_parameter("moss_color", Color(0.3, 0.5, 0.22))
 		m.set_shader_parameter("moss_light", Color(0.46, 0.62, 0.27))
@@ -117,9 +118,9 @@ func _init() -> void:
 	for key in ["grass_strokes", "dirt_albedo", "ground_normal", "sand_albedo", "stone_albedo", "stone_normal"]:
 		terrain.set_shader_parameter(key, load(DIR + key + ".png"))
 	terrain.set_shader_parameter("noise_map", noise)
-	terrain.set_shader_parameter("rock_tiling", 0.12)
-	terrain.set_shader_parameter("rock_color", Color(0.74, 0.7, 0.62))
-	terrain.set_shader_parameter("rock_dark", Color(0.48, 0.5, 0.56))
+	terrain.set_shader_parameter("rock_tiling", 0.08)
+	terrain.set_shader_parameter("rock_color", Color(0.68, 0.64, 0.56))
+	terrain.set_shader_parameter("rock_dark", Color(0.38, 0.37, 0.38))
 	materials["terrain"] = terrain
 
 	meshes["broadleaf"] = _with(MeshFactory.broadleaf(0), ["bark", "leaves_broadleaf"])

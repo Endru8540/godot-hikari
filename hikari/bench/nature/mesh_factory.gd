@@ -521,7 +521,7 @@ static func rock(subdiv: int, seed: int, style: = "boulder") -> ArrayMesh:
 		"pebble":
 			blocks.append([Vector3(0, 0.25, 0), Vector3(0.55, 0.32, 0.45), rng.randf() * TAU, 9, 0.0])
 		"boulder":
-			blocks.append([Vector3(0, 0.55, 0), Vector3(1.0, 0.7, 0.85), rng.randf() * TAU, 16, 0.3])
+			blocks.append([Vector3(0, 0.55, 0), Vector3(1.0, 0.7, 0.85), rng.randf() * TAU, 22, 0.2])
 			if rng.randf() < 0.6:
 				var a: = rng.randf() * TAU
 				blocks.append([Vector3(cos(a) * 0.9, 0.35, sin(a) * 0.9), Vector3(0.55, 0.45, 0.5), rng.randf() * TAU, 10, 0.3])
@@ -533,7 +533,7 @@ static func rock(subdiv: int, seed: int, style: = "boulder") -> ArrayMesh:
 			var n: = rng.randi_range(2, 4)
 			for k in n:
 				var hh: = rng.randf_range(0.35, 0.6)
-				blocks.append([off + Vector3(0, y + hh, 0), Vector3(w.x, hh, w.z), rng.randf_range(-0.6, 0.6), 14, 0.7])
+				blocks.append([off + Vector3(0, y + hh, 0), Vector3(w.x, hh, w.z), rng.randf_range(-0.6, 0.6), 20, 0.55])
 				y += hh * 2.0 - 0.12
 				w *= Vector3(rng.randf_range(0.7, 0.92), 0, rng.randf_range(0.7, 0.92))
 				off += Vector3(rng.randf_range(-0.35, 0.35), 0, rng.randf_range(-0.35, 0.35))
@@ -573,7 +573,7 @@ static func _rock_block(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3,
 	for k in cuts:
 		var n: = Vector3(rng.randfn(), rng.randfn() * (1.0 - vertical_bias) + rng.randf_range(-0.1, 0.6), rng.randfn()).normalized()
 		var support: = absf(n.dot(basis.x)) * hs.x + absf(n.dot(basis.y)) * hs.y + absf(n.dot(basis.z)) * hs.z
-		planes.append(Plane(n, n.dot(c) + support * rng.randf_range(0.6, 0.88)))
+		planes.append(Plane(n, n.dot(c) + support * rng.randf_range(0.5, 0.86)))
 	var pts: = Geometry3D.compute_convex_mesh_points(planes)
 	var r: = rng.randf()
 	for pl in planes:

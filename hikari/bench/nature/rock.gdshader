@@ -19,6 +19,11 @@ uniform sampler2D noise_map : filter_linear_mipmap, repeat_enable, hint_default_
 uniform float tiling : hint_range(0.01, 4.0) = 0.35;        // тайлов на метр
 uniform float normal_strength : hint_range(0.0, 2.0) = 0.7;
 uniform float blend_sharpness : hint_range(1.0, 16.0) = 4.0;
+// The same rock at a second, ~3.7x finer scale on the face's main projection: crisp detail up close without the
+// big tiles showing far away (fades out with distance).
+uniform float detail_scale : hint_range(1.0, 8.0) = 3.7;
+uniform float detail_mix : hint_range(0.0, 1.0) = 0.45;
+uniform float detail_distance = 35.0;
 
 group_uniforms colors;
 uniform vec3 rock_light : source_color = vec3(0.68, 0.66, 0.61);
@@ -27,7 +32,7 @@ uniform vec3 patch_color : source_color = vec3(0.6, 0.6, 0.57);
 uniform float patch_scale : hint_range(0.5, 50.0) = 6.0;       // м
 uniform float texture_contrast : hint_range(0.0, 3.0) = 1.2;
 uniform vec3 crack_color : source_color = vec3(0.30, 0.34, 0.42);   // рисованные трещины
-uniform float crack_strength : hint_range(0.0, 1.0) = 0.8;
+uniform float crack_strength : hint_range(0.0, 1.0) = 0.3;
 
 group_uniforms moss;
 uniform vec3 moss_color : source_color = vec3(0.42, 0.66, 0.27);
@@ -96,6 +101,25 @@ void fragment() {
 	vec3 tn = (vec3(0.0, 0.0, -sg.x) * nx.x + vec3(0.0, 1.0, 0.0) * nx.y) * bw.x
 		+ (vec3(1.0, 0.0, 0.0) * ny.x + vec3(0.0, 0.0, -sg.y) * ny.y) * bw.y
 		+ (vec3(sg.z, 0.0, 0.0) * nz.x + vec3(0.0, 1.0, 0.0) * nz.y) * bw.z;
+	// detail: the dominant projection only (2 extra fetches)
+	float dfade = (1.0 - smoothstep(detail_distance * 0.6, detail_distance, length(v_world - CAMERA_POSITION_WORLD))) * detail_mix;
+	if (dfade > 0.0) {
+		vec2 duv;
+		vec3 dt;
+		vec3 db;
+		if (bw.x >= bw.y && bw.x >= bw.z) {
+			duv = uvx; dt = vec3(0.0, 0.0, -sg.x); db = vec3(0.0, 1.0, 0.0);
+		} else if (bw.y >= bw.z) {
+			duv = uvy; dt = vec3(1.0, 0.0, 0.0); db = vec3(0.0, 0.0, -sg.y);
+		} else {
+			duv = uvz; dt = vec3(sg.z, 0.0, 0.0); db = vec3(0.0, 1.0, 0.0);
+		}
+		duv = duv * detail_scale + vec2(0.37, 0.61);
+		float da = texture(stone_albedo, duv).r;
+		vec2 dn = texture(stone_normal, duv).xy * 2.0 - 1.0;
+		a = mix(a, a + (da - 0.5) * 0.9, dfade);
+		tn += (dt * dn.x + db * dn.y) * dfade;
+	}
 	vec3 wn = normalize(n + tn * normal_strength);
 
 	vec4 nzs = texture(noise_map, (v_world.xz + hikari_world_origin.xz) / patch_scale + v_world.y / (patch_scale * 3.0));
@@ -105,7 +129,7 @@ void fragment() {
 	col = mix(col, crack_color, smoothstep(0.42, 0.28, a) * crack_strength);   // тёмные штрихи трещин
 
 	// мох/трава на верхних гранях
-	float up = wn.y + (nzs.a - 0.5) * 0.5;
+	float up = n.y + (nzs.a - 0.5) * 0.35 + (a - 0.5) * 0.15;
 	float moss = smoothstep(1.0 - moss_amount - moss_softness, 1.0 - moss_amount + moss_softness, up);
 	col = mix(col, mix(moss_color, moss_light, nzs.r), moss);
 

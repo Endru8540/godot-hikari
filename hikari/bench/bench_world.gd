@@ -106,7 +106,7 @@ func height_at(x: float, z: float) -> float:
 	# Rivers: a sandy bed below the water, sloping banks, a wider valley around them.
 	var rv := river_at(x, z)
 	if rv > 0.0:
-		var bed := WATER_LEVEL - 2.2 + detail * 0.4
+		var bed := WATER_LEVEL - 4.2 + detail * 0.5   # deep enough to read as water, not a sandy flat under a film
 		h = lerpf(h, minf(h, bed), rv)
 	return h
 
