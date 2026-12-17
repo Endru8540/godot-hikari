@@ -84,7 +84,7 @@ void vertex() {
 	vec3 cam_r = (vec4(INV_VIEW_MATRIX[0].xyz, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4) * sc;
 	vec3 cam_u = (vec4(INV_VIEW_MATRIX[1].xyz, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4) * sc;
 	vec2 corner = UV2 * card_scale;
-	v_core = 1.0 - step(1e-4, dot(UV2, UV2));
+	v_core = 1.0 - step(0.5, COLOR.a); // Solid clump core (COLOR.a 0); cards are 1 (fixed or billboard).
 	v_local = VERTEX;
 	// ветер: качание дерева + трепет карточек
 	float h = clamp(VERTEX.y / tree_height, 0.0, 1.5);
@@ -120,7 +120,11 @@ void fragment() {
 	vec3 col = g < 0.5 ? mix(leaf_dark, leaf_mid, g * 2.0) : mix(leaf_mid, leaf_light, g * 2.0 - 1.0);
 	col *= 1.0 + (v_inst - 0.5) * hue_variation + (COLOR.b - 0.5) * 0.04;
 	col *= 1.0 - ao_strength * COLOR.g * 0.5;
-	ALPHA = tex.a;
+	// Cards seen edge-on would smear into thin streaks: they fade out at grazing angles (the card's own facing from the
+	// screen-space derivatives; the shading uses the crown's spherical normal instead).
+	vec3 card_n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	float facing = abs(dot(card_n, normalize(VIEW)));
+	ALPHA = tex.a * mix(smoothstep(0.12, 0.38, facing), 1.0, v_core);
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 	NORMAL = normalize((VIEW_MATRIX * vec4(v_nw, 0.0)).xyz);   // без переворота на «задней» стороне
 	if (capture_mode) {

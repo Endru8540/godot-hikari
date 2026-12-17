@@ -193,6 +193,29 @@ static func _bb_card(st: SurfaceTool, rng: RandomNumberGenerator, center: Vector
 		st.add_vertex(center)
 
 
+## A leaf card fixed on the crown (anime open-world trees: leaf clumps lie on the crown's surface and face outward,
+## they do not turn to the camera). face: the direction the card looks; proxy_n: the crown's spherical normal for the
+## light. UV2 stays zero (no billboard), COLOR.a = 1 marks a card (0: the solid core).
+static func _leaf_card(st: SurfaceTool, rng: RandomNumberGenerator, center: Vector3, face: Vector3, size: float,
+		proxy_n: Vector3, h01: float, inner: float) -> void:
+	var rnd: = Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+	var tangent: = face.cross(rnd).normalized()
+	if tangent.length() < 0.1:
+		tangent = face.cross(Vector3.RIGHT).normalized()
+	var bitangent: = face.cross(tangent).normalized()
+	var hs: = size * 0.5
+	var corners: = [center - tangent * hs - bitangent * hs, center + tangent * hs - bitangent * hs,
+		center + tangent * hs + bitangent * hs, center - tangent * hs + bitangent * hs]
+	var uvs: = [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+	var r: = rng.randf()
+	for idx in [0, 1, 2, 0, 2, 3]:
+		st.set_normal(proxy_n)
+		st.set_uv(uvs[idx])
+		st.set_uv2(Vector2.ZERO)
+		st.set_color(Color(h01, inner, r, 1.0))
+		st.add_vertex(corners[idx])
+
+
 static func _blob(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, r: float, count: int, card: float,
 		crown_c: Vector3, crown_r: Vector3, y0: float, h: float, cone: = false) -> void:
 
@@ -212,7 +235,10 @@ static func _blob(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, r: fl
 			n_crown = ((p - crown_c) / crown_r).normalized()
 		var n: = (n_blob * 0.1 + n_crown * 0.9).normalized()
 		var inner: = 1.0 - clampf(((p - crown_c) / crown_r).length(), 0.0, 1.0)
-		_bb_card(st, rng, p, card * rng.randf_range(0.8, 1.2), n, clampf((p.y - y0) / h, 0.0, 1.0), inner)
+		# Facing out of the clump, a little up (clumps catch the sky), turned at random about that direction.
+		var face: = (n_blob * 0.65 + n_crown * 0.35 + Vector3.UP * 0.3).normalized()
+		face = face.rotated(Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized(), rng.randf_range(-0.35, 0.35))
+		_leaf_card(st, rng, p, face, card * rng.randf_range(0.85, 1.2), n, clampf((p.y - y0) / h, 0.0, 1.0), inner)
 
 
 static func _core(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, radii: Vector3, crown_c: Vector3,
@@ -231,7 +257,7 @@ static func _core(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, radii
 		st.set_normal(n)
 		st.set_uv(Vector2(0.5, 0.5))
 		st.set_uv2(Vector2.ZERO)
-		st.set_color(Color(clampf((p.y - y0) / h, 0.0, 1.0), 0.55, 0.5))
+		st.set_color(Color(clampf((p.y - y0) / h, 0.0, 1.0), 0.55, 0.5, 0.0))
 		st.add_vertex(p)
 
 
@@ -265,7 +291,7 @@ static func broadleaf(lod: = 0, seed: = 11) -> ArrayMesh:
 	st.commit(mesh)
 	st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var per: = 14 if lod == 0 else 6
+	var per: = 22 if lod == 0 else 9
 	for bl in blobs:
 		_blob(st, rng, bl[0], bl[1], per if bl[1] < 1.85 else per + 6, 2.0 if lod == 0 else 2.6, crown_c, crown_r, crown_c.y - crown_r.y, crown_r.y * 2.0)
 	_commit_foliage(st, mesh, 1.5)
@@ -345,11 +371,11 @@ static func bush(lod: = 0, seed: = 31) -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var crown_c: = Vector3(0, 0.7, 0)
 	var crown_r: = Vector3(1.2, 0.8, 1.2)
-	_blob(st, rng, crown_c + Vector3(0, 0.15, 0), 0.75, 16 if lod == 0 else 7, 0.95, crown_c, crown_r, 0.0, 1.6)
+	_blob(st, rng, crown_c + Vector3(0, 0.15, 0), 0.75, 24 if lod == 0 else 10, 0.95, crown_c, crown_r, 0.0, 1.6)
 	for b in 4:
 		var a: = TAU * b / 4.0 + rng.randf() * 0.5
 		var c: = crown_c + Vector3(cos(a) * 0.6, rng.randf_range(-0.25, 0.1), sin(a) * 0.6)
-		_blob(st, rng, c, rng.randf_range(0.5, 0.65), 10 if lod == 0 else 4, 0.85, crown_c, crown_r, 0.0, 1.6)
+		_blob(st, rng, c, rng.randf_range(0.5, 0.65), 15 if lod == 0 else 6, 0.85, crown_c, crown_r, 0.0, 1.6)
 	_commit_foliage(st, mesh, 0.8)
 	return mesh
 

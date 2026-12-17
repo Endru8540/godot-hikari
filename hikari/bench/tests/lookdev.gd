@@ -26,6 +26,7 @@ var queue: Array = []
 var current: Array = []
 var wait := 0.0
 var settled := 0
+var pack_trees: Array[Node3D] = []
 
 
 func _ready() -> void:
@@ -105,6 +106,10 @@ func _ready() -> void:
 		var v := OS.get_environment("LOOK_SPOT").split(",")
 		SPOT = Vector2(float(v[0]), float(v[1]))
 		FACING = Vector3(float(v[2]), 0.0, float(v[3]))
+	# LOOK_PACK="broadleaf,fir,...": trees of the stylized_trees pack behind the character (compare with ours).
+	for i in OS.get_environment("LOOK_PACK").split(",", false):
+		pack_trees.push_back(load("res://stylized_trees/trees/%s.tscn" % i).instantiate())
+		add_child(pack_trees.back())
 	var times := (OS.get_environment("LOOK_TIMES") if OS.get_environment("LOOK_TIMES") != "" else "10.5,17.3").split(",")
 	var shots := (OS.get_environment("LOOK_SHOTS") if OS.get_environment("LOOK_SHOTS") != "" else "hero,face,vista,low").split(",")
 	for t in times:
@@ -118,6 +123,11 @@ func _place() -> void:
 	var forward := FACING.normalized()
 	# The avatar faces -Z of its basis (see BenchPlayer).
 	character.global_transform = Transform3D(Basis.looking_at(forward, Vector3.UP), world.to_global_position(ground))
+	var side := forward.cross(Vector3.UP).normalized()
+	for i in pack_trees.size():
+		var a := (float(i) / maxf(pack_trees.size() - 1, 1.0) - 0.5) * 1.6
+		var p := Vector2(SPOT.x, SPOT.y) + Vector2(-forward.x, -forward.z) * (9.0 + absf(a) * 4.0) + Vector2(side.x, side.z) * a * 12.0
+		pack_trees[i].global_position = world.to_global_position(Vector3(p.x, source.height_at(p.x, p.y), p.y))
 	var shot: Array = SHOTS[current[0]]
 	var right := forward.cross(Vector3.UP).normalized()
 	var offset: Vector3 = shot[0]
