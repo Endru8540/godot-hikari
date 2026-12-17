@@ -19,6 +19,7 @@ var impostor_materials := {}
 var shadow_materials := {} # Impostors that only cast shadows (for the full trees, see add_full).
 var trunk_shape: CylinderShape3D
 var rock_shapes := {}
+var pillar_top := 10.0 # Height of the pillar rock's flat top (a tree grows there).
 
 
 func _init() -> void:
@@ -30,7 +31,7 @@ func _init() -> void:
 	var leaves := {
 		"broadleaf": {"leaf_texture": "leaf_spray_broad.png", "leaf_dark": Color(0.07, 0.3, 0.22), "leaf_mid": Color(0.2, 0.52, 0.24), "leaf_light": Color(0.56, 0.8, 0.28)},
 		"conifer": {"leaf_texture": "leaf_spray_fir.png", "twig_color": Color(0.1, 0.24, 0.2), "leaf_dark": Color(0.03, 0.2, 0.21), "leaf_mid": Color(0.08, 0.33, 0.3), "leaf_light": Color(0.27, 0.54, 0.4), "tree_height": 9.0, "subsurface_strength": 0.9, "rim_strength": 0.2},
-		"blossom": {"leaf_texture": "leaf_spray_blossom.png", "leaf_dark": Color(0.8, 0.45, 0.64), "leaf_mid": Color(0.97, 0.66, 0.8), "leaf_light": Color(1.0, 0.84, 0.9), "twig_color": Color(0.36, 0.22, 0.24), "shadow_tint": Color(0.6, 0.55, 0.88), "subsurface_color": Color(1.0, 0.82, 0.9), "subsurface_strength": 1.2},
+		"blossom": {"leaf_texture": "leaf_spray_blossom.png", "leaf_dark": Color(0.8, 0.45, 0.64), "leaf_mid": Color(0.97, 0.66, 0.8), "leaf_light": Color(1.0, 0.84, 0.9), "twig_color": Color(0.36, 0.22, 0.24), "shadow_tint": Color(0.68, 0.6, 0.78), "subsurface_color": Color(1.0, 0.82, 0.9), "subsurface_strength": 1.2},
 		"autumn": {"leaf_texture": "leaf_spray_ginkgo.png", "leaf_dark": Color(0.78, 0.46, 0.05), "leaf_mid": Color(0.98, 0.74, 0.08), "leaf_light": Color(0.99, 0.88, 0.3), "shadow_tint": Color(0.6, 0.5, 0.7), "subsurface_color": Color(1.0, 0.85, 0.35), "subsurface_strength": 1.8},
 		"bush": {"leaf_texture": "leaf_spray_round.png", "leaf_dark": Color(0.16, 0.42, 0.2), "leaf_mid": Color(0.34, 0.64, 0.26), "leaf_light": Color(0.66, 0.86, 0.34), "sway_strength": 0.05, "tree_height": 1.6},
 	}
@@ -59,7 +60,10 @@ func _init() -> void:
 		m.set_shader_parameter("stone_albedo", load(DIR + "stone_albedo.png"))
 		m.set_shader_parameter("stone_normal", load(DIR + "stone_normal.png"))
 		m.set_shader_parameter("noise_map", noise)
-		m.set_shader_parameter("tiling", {"rock": 0.5, "cliff": 0.14, "pebble": 1.2}[kind])
+		m.set_shader_parameter("tiling", {"rock": 0.3, "cliff": 0.14, "pebble": 0.8}[kind])
+		m.set_shader_parameter("rock_light", Color(0.78, 0.74, 0.65) if kind == "cliff" else Color(0.7, 0.66, 0.58))
+		m.set_shader_parameter("texture_contrast", 0.85)
+		m.set_shader_parameter("rock_dark", Color(0.5, 0.52, 0.58) if kind == "cliff" else Color(0.44, 0.47, 0.54))
 		m.set_shader_parameter("moss_amount", {"rock": 0.4, "cliff": 0.3, "pebble": 0.2}[kind])
 		m.set_shader_parameter("moss_color", Color(0.3, 0.5, 0.22))
 		m.set_shader_parameter("moss_light", Color(0.46, 0.62, 0.27))
@@ -79,6 +83,8 @@ func _init() -> void:
 	meshes["boulder"] = _with(MeshFactory.rock(2, 5, "boulder"), ["rock"])
 	meshes["cliff"] = _with(MeshFactory.rock(2, 17, "cliff"), ["cliff"])
 	meshes["pebble"] = _with(MeshFactory.rock(0, 9, "pebble"), ["pebble"])
+	meshes["pillar"] = _with(MeshFactory.rock(0, 29, "pillar"), ["cliff"])
+	pillar_top = (meshes["pillar"] as ArrayMesh).get_aabb().end.y
 	for kind: String in TREE_KINDS:
 		var size: Vector2 = IMPOSTOR_SIZE[kind]
 		impostor_meshes[kind] = MeshFactory.impostor_quad(size.x, size.y)
@@ -96,7 +102,7 @@ func _init() -> void:
 	trunk_shape = CylinderShape3D.new()
 	trunk_shape.radius = 0.3
 	trunk_shape.height = 4.0
-	for kind in ["boulder", "cliff"]:
+	for kind in ["boulder", "cliff", "pillar"]:
 		rock_shapes[kind] = (meshes[kind] as ArrayMesh).create_convex_shape(true, true)
 
 
@@ -165,6 +171,12 @@ func add_full(p_root: Node3D, p_objects: Dictionary, p_origin: Vector3, r_collid
 
 ## Impostors of the trees of a coarser node: every p_every-th tree, p_scale times bigger (far nodes thin out).
 func add_far(p_root: Node3D, p_objects: Dictionary, p_origin: Vector3, p_scale: float, p_every: int) -> void:
+	# Karst pillars are landmarks: the real (low-poly) rock in every far node, never thinned out.
+	var pillars: Array = p_objects.get("pillar", [])
+	if not pillars.is_empty():
+		var mmi := _multimesh(meshes["pillar"], _buffer(pillars, p_origin))
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p_root.add_child(mmi)
 	for kind: String in TREE_KINDS:
 		var list: Array = p_objects.get(kind, [])
 		if list.size() >= p_every:

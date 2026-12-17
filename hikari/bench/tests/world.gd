@@ -3,7 +3,7 @@ extends Node3D
 # hill and from the air, then teleports 12 km (floating origin). Prints timings and node counts; with rendering,
 # saves /tmp/fx_<TAG>_world_<view>.png. Run: godot --path hikari/bench res://tests/world.tscn
 
-const VIEWS := [
+var VIEWS := [
 	["ground", Vector3(40, 0, 40), 1.7, Vector3(0.3, -0.05, 1.0)],
 	["hill", Vector3(300, 0, 520), 30.0, Vector3(1.0, -0.15, 0.4)],
 	["meadow", Vector3(330, 0, 470), 1.7, Vector3(1.0, -0.12, 0.3)],
@@ -80,6 +80,12 @@ func _ready() -> void:
 
 
 func _next_view() -> void:
+	if view_index == -1 and OS.get_environment("WORLD_EXTRA") != "":
+		# Extra views: "name:x,z,height,dx,dy,dz;..." (absolute position, height above the ground, look direction).
+		for item in OS.get_environment("WORLD_EXTRA").split(";"):
+			var parts := item.split(":")
+			var f := parts[1].split_floats(",")
+			VIEWS.append([parts[0], Vector3(f[0], 0, f[1]), f[2], Vector3(f[3], f[4], f[5])])
 	view_index += 1
 	var only := OS.get_environment("WORLD_VIEWS")
 	while view_index < VIEWS.size() and only != "" and not only.split(",").has(VIEWS[view_index][0]):

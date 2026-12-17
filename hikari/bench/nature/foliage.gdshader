@@ -46,6 +46,7 @@ uniform vec3 subsurface_color : source_color = vec3(1.0, 0.92, 0.45);
 uniform float subsurface_strength : hint_range(0.0, 4.0) = 1.4;
 uniform vec3 rim_color : source_color = vec3(0.85, 1.0, 0.75);
 uniform float rim_strength : hint_range(0.0, 1.0) = 0.15;
+uniform float light_saturation : hint_range(0.0, 1.0) = 0.55;
 
 group_uniforms ambient_occlusion;
 uniform float ao_strength : hint_range(0.0, 1.0) = 0.6;
@@ -144,19 +145,22 @@ void fragment() {
 
 void light() {
 	if (!capture_mode) {
+		// Coloured light (sunset, moon) tints the leaves only partly: crowns keep their own colour instead of turning
+		// acid orange or violet (as the characters' light).
+		vec3 lc = mix(vec3(dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))), LIGHT_COLOR, light_saturation);
 		float ndl = dot(NORMAL, LIGHT);
 		// самозатенение карточек смягчено (в проходе теней они повёрнуты к солнцу -> полосы);
 		// форму задаёт свет прокси-нормали, тень от соседей — только «пятнами»
 		float att = mix(1.0, ATTENUATION, self_shadow);
 		float lit = smoothstep(0.0, terminator_softness, (ndl + wrap) / (1.0 + wrap)) * att * v_cloud;
-		DIFFUSE_LIGHT += LIGHT_COLOR / PI * mix(shadow_tint * shadow_level, vec3(1.0), lit);
+		DIFFUSE_LIGHT += lc / PI * mix(shadow_tint * shadow_level, vec3(1.0), lit);
 		// контровое солнце: светится кромка кроны (где нормаль смотрит вбок от камеры)
 		float back = pow(clamp(-dot(VIEW, LIGHT), 0.0, 1.0), 2.0);
 		float edge = smoothstep(0.35, 0.95, 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0));
 		// Light shining through leaves: a sun effect (moonlight is too weak to glow through them).
-		DIFFUSE_LIGHT += LIGHT_COLOR / PI * smoothstep(0.35, 0.9, dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))) * subsurface_color * back * (0.1 + edge * 2.2) * subsurface_strength * v_cloud;
+		DIFFUSE_LIGHT += lc / PI * smoothstep(0.35, 0.9, dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))) * subsurface_color * back * (0.1 + edge * 2.2) * subsurface_strength * v_cloud;
 		// Bright rim along the crown's silhouette, from the light itself (so it does not glow at night).
 		float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-		DIFFUSE_LIGHT += LIGHT_COLOR * rim_color * rim * rim_strength;
+		DIFFUSE_LIGHT += lc * rim_color * rim * rim_strength;
 	}
 }

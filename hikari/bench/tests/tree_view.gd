@@ -70,6 +70,16 @@ func _ready() -> void:
 		add_child(mi)
 		trees[kind] = mi
 		x += 9.0 if kind != "bush" else 0.0
+	if mode == "view":
+		var rx := -10.0
+		for kind: String in ["pebble", "boulder", "cliff", "pebble", "boulder"]:
+			var ri := MeshInstance3D.new()
+			ri.mesh = nature.meshes[kind]
+			ri.position = Vector3(rx, 0, 9)
+			ri.rotation.y = rx * 0.7
+			ri.scale = Vector3.ONE * (2.0 if kind == "cliff" else 1.0)
+			add_child(ri)
+			rx += 5.0
 	cam = Camera3D.new()
 	add_child(cam)
 	if mode == "bake":
@@ -110,6 +120,9 @@ func _setup_shot() -> void:
 		"top":
 			cam.position = Vector3(10, 16, 22)
 			cam.look_at(Vector3(-2, 4, 0))
+		"rocks":
+			cam.position = Vector3(-1, 3.2, 20)
+			cam.look_at(Vector3(-1, 2.0, 9))
 		"autumn":
 			cam.position = Vector3(0 + 4, 4.0, 9)
 			cam.look_at(Vector3(0, 5.8, 0))

@@ -391,7 +391,7 @@ static func conifer(lod: = 0, seed: = 21) -> ArrayMesh:
 	# a few pointing up at the top. Lit with the cone's normal from the apex.
 	var apex: = Vector3(0, y0 + H, 0)
 	var cone_r: = Vector3(R, R * R / H, R)
-	var step: = 0.62 if lod == 0 else 0.95
+	var step: = 0.52 if lod == 0 else 0.95
 	var y: = y0 + 0.2
 	var whorl: = 0
 	while y < y0 + H - 0.5:
@@ -401,17 +401,17 @@ static func conifer(lod: = 0, seed: = 21) -> ArrayMesh:
 		for k in count:
 			var a: = TAU * (k + 0.5 * (whorl % 2) + rng.randf_range(-0.2, 0.2)) / count
 			var radial: = Vector3(cos(a), 0, sin(a))
-			var root: = Vector3(0, y + rng.randf_range(-0.1, 0.1), 0) + radial * r * 0.25
+			var root: = Vector3(0, y + rng.randf_range(-0.1, 0.1), 0) + radial * r * 0.08
 			var grow: = (radial + Vector3(0, rng.randf_range(-0.25, 0.05) + 0.9 * t * t, 0)).normalized()   # the top ones turn up
 			var length: = clampf(r * 0.95 + 0.6, 0.9, 3.0) * rng.randf_range(0.9, 1.1)
-			_leaf_insert(st, rng, root, grow, length, rng.randf_range(0.25, 0.45), rng.randf_range(0.12, 0.25),
+			_leaf_insert(st, rng, root, grow, length, rng.randf_range(0.65, 0.95), rng.randf_range(0.18, 0.32),
 				2 if lod == 0 else 1, root, apex, cone_r, y0, H, true)
 		# inner sprays along the trunk, up and out: the crown is dense, the trunk does not show through
-		for k in (2 if lod == 0 else 1):
-			var a: = rng.randf() * TAU
+		for k in (3 if lod == 0 else 1):
+			var a: = rng.randf() * TAU + k * 2.1
 			var root: = Vector3(0, y, 0)
 			var grow: = (Vector3(cos(a), 0.8, sin(a))).normalized()
-			_leaf_insert(st, rng, root, grow, clampf(r * 0.8 + 0.6, 0.8, 2.2), 0.4, 0.15, 1, root, apex, cone_r, y0, H, true)
+			_leaf_insert(st, rng, root, grow, clampf(r * 0.7 + 0.5, 0.8, 1.9), 0.4, 0.15, 1, root, apex, cone_r, y0, H, true)
 		y += step
 		whorl += 1
 	for k in 5:
@@ -507,78 +507,102 @@ static func impostor_quad(width: float, height: float) -> ArrayMesh:
 	return st.commit()
 
 
+## Rocks like the anime open-world ones: blocky stone with big flat faces, a flat top (grass grows on it), chipped
+## corners. Each block is an exact convex polyhedron (a box cut by random planes); formations stack several blocks
+## (boulder: one or two, cliff: a stepped stack, pebble: a small chipped stone, pillar: a tall karst column).
+## Flat shading per face; COLOR.r height in the formation (0 at the ground), COLOR.b random per block.
 static func rock(subdiv: int, seed: int, style: = "boulder") -> ArrayMesh:
-	var verts: PackedVector3Array
-	var faces: PackedInt32Array
-	var ico: = _icosphere(subdiv)
-	verts = ico[0]
-	faces = ico[1]
-	var noise: = FastNoiseLite.new()
-	noise.seed = seed
-	noise.frequency = 0.9
-	noise.fractal_octaves = 3
 	var rng: = RandomNumberGenerator.new()
 	rng.seed = seed
-	var planes: Array = []
-	for k in (16 if style != "pebble" else 7):
-		var n: = Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 1), rng.randf_range(-1, 1)).normalized()
-		planes.append([n, rng.randf_range(0.55, 0.8)])
-	var stretch: = Vector3(1.0, 0.72, 0.9)
-	if style == "cliff":
-		stretch = Vector3(1.25, 1.2, 1.0)
-	elif style == "pebble":
-		stretch = Vector3(1.0, 0.55, 0.8)
-	var facet_n: = PackedVector3Array()
-	facet_n.resize(verts.size())
-	var facet_w: = PackedFloat32Array()
-	facet_w.resize(verts.size())
-	for i in verts.size():
-		var p: = verts[i]
-		p *= 1.0 + noise.get_noise_3dv(p * 1.3) * 0.16
-		var best: = 0.0
-		for pl in planes:
-			var d: float = p.dot(pl[0]) - pl[1]
-			if d > 0.0:
-				p -= pl[0] * d
-				if d > best:
-					best = d
-					facet_n[i] = pl[0]
-		facet_w[i] = clampf(best / 0.06, 0.0, 1.0)
-		verts[i] = p * stretch
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var blocks: = []   # [center, half size, yaw, cuts, vertical_bias]
+	match style:
+		"pebble":
+			blocks.append([Vector3(0, 0.25, 0), Vector3(0.55, 0.32, 0.45), rng.randf() * TAU, 9, 0.0])
+		"boulder":
+			blocks.append([Vector3(0, 0.55, 0), Vector3(1.0, 0.7, 0.85), rng.randf() * TAU, 16, 0.3])
+			if rng.randf() < 0.6:
+				var a: = rng.randf() * TAU
+				blocks.append([Vector3(cos(a) * 0.9, 0.35, sin(a) * 0.9), Vector3(0.55, 0.45, 0.5), rng.randf() * TAU, 10, 0.3])
+		"cliff":
+			# a stepped stack: a wide base, narrower blocks above, shifted, a little tilted
+			var y: = 0.0
+			var w: = Vector3(1.5, 0.0, 1.2)
+			var off: = Vector3.ZERO
+			var n: = rng.randi_range(2, 4)
+			for k in n:
+				var hh: = rng.randf_range(0.35, 0.6)
+				blocks.append([off + Vector3(0, y + hh, 0), Vector3(w.x, hh, w.z), rng.randf_range(-0.6, 0.6), 14, 0.7])
+				y += hh * 2.0 - 0.12
+				w *= Vector3(rng.randf_range(0.7, 0.92), 0, rng.randf_range(0.7, 0.92))
+				off += Vector3(rng.randf_range(-0.35, 0.35), 0, rng.randf_range(-0.35, 0.35))
+			# a fallen block leaning at the foot
+			var a2: = rng.randf() * TAU
+			blocks.append([Vector3(cos(a2) * 1.6, 0.4, sin(a2) * 1.6), Vector3(0.6, 0.45, 0.5), rng.randf() * TAU, 10, 0.4])
+		"pillar":
+			var y: = 0.0
+			var w: = rng.randf_range(2.6, 3.4)
+			var off: = Vector3.ZERO
+			for k in rng.randi_range(4, 6):
+				var hh: = rng.randf_range(1.2, 2.2)
+				blocks.append([off + Vector3(0, y + hh, 0), Vector3(w, hh, w * rng.randf_range(0.8, 1.0)), rng.randf() * TAU, 14, 0.85])
+				y += hh * 2.0 - 0.2
+				w *= rng.randf_range(0.82, 0.97)
+				off += Vector3(rng.randf_range(-0.25, 0.25), 0, rng.randf_range(-0.25, 0.25))
+	var top: = 0.01
+	for bl in blocks:
+		top = maxf(top, (bl[0] as Vector3).y + (bl[1] as Vector3).y)
+	for bl in blocks:
+		_rock_block(st, rng, bl[0], bl[1], bl[2], bl[3], bl[4], top)
+	st.index()
+	return st.commit()
 
-	var normals: = PackedVector3Array()
-	normals.resize(verts.size())
-	for f in range(0, faces.size(), 3):
-		var a: = verts[faces[f]]
-		var b: = verts[faces[f + 1]]
-		var c: = verts[faces[f + 2]]
-		var fn: = (b - a).cross(c - a)
-		normals[faces[f]] += fn
-		normals[faces[f + 1]] += fn
-		normals[faces[f + 2]] += fn
-	for i in normals.size():
-		var sm: = normals[i].normalized()
-		if facet_w[i] > 0.0:
-			var fnw: = (facet_n[i] / stretch).normalized()
-			sm = sm.lerp(fnw, facet_w[i] * 0.85).normalized()
-		normals[i] = sm
 
-	var min_y: = 1000000000.0
-	for v in verts:
-		min_y = minf(min_y, v.y)
-	var arrays: = []
-	arrays.resize(Mesh.ARRAY_MAX)
-	var colors: = PackedColorArray()
-	for i in verts.size():
-		verts[i].y -= min_y * 0.35
-		colors.append(Color(clampf(verts[i].y, 0, 1), 1, rng.randf()))
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_INDEX] = faces
-	var m: = ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return m
+## One convex block: a box cut by random planes (chipped corners and slanted faces); the top stays mostly flat.
+static func _rock_block(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, hs: Vector3, yaw: float, cuts: int,
+		vertical_bias: float, top: float) -> void:
+	var basis: = Basis(Vector3.UP, yaw)
+	var planes: Array[Plane] = []
+	for ax in [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.FORWARD, Vector3.BACK]:
+		var n: Vector3 = basis * ax
+		var ext: = absf(ax.x) * hs.x + absf(ax.y) * hs.y + absf(ax.z) * hs.z
+		if ax == Vector3.UP:
+			n = (n + Vector3(rng.randfn(), 0, rng.randfn()) * 0.08).normalized()   # top nearly flat
+		planes.append(Plane(n, n.dot(c) + ext))
+	for k in cuts:
+		var n: = Vector3(rng.randfn(), rng.randfn() * (1.0 - vertical_bias) + rng.randf_range(-0.1, 0.6), rng.randfn()).normalized()
+		var support: = absf(n.dot(basis.x)) * hs.x + absf(n.dot(basis.y)) * hs.y + absf(n.dot(basis.z)) * hs.z
+		planes.append(Plane(n, n.dot(c) + support * rng.randf_range(0.6, 0.88)))
+	var pts: = Geometry3D.compute_convex_mesh_points(planes)
+	var r: = rng.randf()
+	for pl in planes:
+		var face: = PackedVector3Array()
+		for p in pts:
+			if absf(pl.distance_to(p)) < 0.002:
+				var dup: = false
+				for q in face:
+					if q.distance_squared_to(p) < 1e-6:
+						dup = true
+						break
+				if not dup:
+					face.append(p)
+		if face.size() < 3:
+			continue
+		var fc: = Vector3.ZERO
+		for p in face:
+			fc += p
+		fc /= face.size()
+		var u: = (face[0] - fc).normalized()
+		var v: = pl.normal.cross(u)
+		var sorted: = Array(face)
+		sorted.sort_custom(func(p1: Vector3, p2: Vector3) -> bool:
+			return atan2((p1 - fc).dot(v), (p1 - fc).dot(u)) < atan2((p2 - fc).dot(v), (p2 - fc).dot(u)))
+		for i in range(1, sorted.size() - 1):
+			for p: Vector3 in [sorted[0], sorted[i + 1], sorted[i]]:
+				st.set_normal(pl.normal)
+				st.set_color(Color(clampf(p.y / top, 0.0, 1.0), 1.0, r))
+				st.add_vertex(p)
 
 
 static func _icosphere(subdiv: int) -> Array:

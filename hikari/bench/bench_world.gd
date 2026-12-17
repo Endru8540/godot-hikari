@@ -22,6 +22,9 @@ var _grove := FastNoiseLite.new()
 var _meadow := FastNoiseLite.new()
 var _paths := FastNoiseLite.new()
 var _macro := FastNoiseLite.new()
+var _river := FastNoiseLite.new()
+var _terrace := FastNoiseLite.new()
+var _karst := FastNoiseLite.new()
 
 
 func _init() -> void:
@@ -60,6 +63,22 @@ func _init() -> void:
 	_macro.frequency = 1.0 / 90.0
 	_macro.fractal_octaves = 2
 	_macro.seed = 83
+	# Rivers: winding valleys where this noise crosses zero, cut down below the lake level (the lakes' water fills
+	# them), so lakes are joined by rivers; they fade out up in the mountains.
+	_river.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_river.frequency = 1.0 / 1100.0
+	_river.fractal_octaves = 2
+	_river.seed = 97
+	# Highlands with terraces: flat shelves and steep rock steps (mesas), in their own zones.
+	_terrace.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_terrace.frequency = 1.0 / 1500.0
+	_terrace.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_terrace.seed = 101
+	# Karst: tall stone pillars rising from the low ground and the water.
+	_karst.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_karst.frequency = 1.0 / 1300.0
+	_karst.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_karst.seed = 113
 	nature = BenchNature.new()
 
 
@@ -68,7 +87,39 @@ func _init() -> void:
 func height_at(x: float, z: float) -> float:
 	var c := _continent.get_noise_2d(x, z)
 	var mountains := smoothstep(0.05, 0.6, c)
-	return 22.0 + c * 30.0 + _hills.get_noise_2d(x, z) * (22.0 + 120.0 * mountains) + _detail.get_noise_2d(x, z) * 2.2
+	var detail := _detail.get_noise_2d(x, z)
+	var h := 22.0 + c * 30.0 + _hills.get_noise_2d(x, z) * (22.0 + 120.0 * mountains)
+	# Plateaus (mesas): raised flat tops in one or two tiers with steep rock walls (the walls become rock and get
+	# cliff stones), in their highland zones.
+	var tz := terrace_at(x, z) * (1.0 - mountains * 0.7)
+	if tz > 0.0:
+		var m := _terrace.get_noise_2d(x * 3.3 + 200.0, z * 3.3) + detail * 0.03
+		var lift := 18.0 * smoothstep(0.05, 0.085, m) + 14.0 * smoothstep(0.32, 0.355, m)
+		h += lift * tz * smoothstep(WATER_LEVEL + 2.0, WATER_LEVEL + 8.0, h)
+	h += detail * 2.2
+	# Rivers: a sandy bed below the water, sloping banks, a wider valley around them.
+	var rv := river_at(x, z)
+	if rv > 0.0:
+		var bed := WATER_LEVEL - 2.2 + detail * 0.4
+		h = lerpf(h, minf(h, bed), rv)
+	return h
+
+
+## Terraced highland zone (0..1).
+func terrace_at(x: float, z: float) -> float:
+	return smoothstep(0.1, 0.3, _terrace.get_noise_2d(x - 1517.0, z + 811.0))
+
+
+## River valley (0..1): 1 in the river bed, falling over the banks and the valley sides.
+func river_at(x: float, z: float) -> float:
+	var n := absf(_river.get_noise_2d(x + 3721.0, z - 1913.0) + _detail.get_noise_2d(x * 0.5, z * 0.5) * 0.015)
+	var on := 1.0 - smoothstep(0.35, 0.6, _continent.get_noise_2d(x, z)) # Not up in the high mountains.
+	return (1.0 - smoothstep(0.016, 0.075, n)) * on
+
+
+## Karst zone (0..1): stone pillars on the low ground.
+func karst_at(x: float, z: float) -> float:
+	return smoothstep(0.32, 0.6, _karst.get_noise_2d(x + 917.0, z + 2311.0))
 
 
 func forest_at(x: float, z: float, h: float) -> float:
@@ -212,7 +263,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 	var seed_base := hash(Vector2i(p_chunk.x * 7919, p_chunk.y * 104729))
 	var ox := p_chunk.x * p_size
 	var oz := p_chunk.y * p_size
-	var result := {"broadleaf": [], "conifer": [], "blossom": [], "autumn": [], "bush": [], "boulder": [], "cliff": [], "pebble": []}
+	var result := {"broadleaf": [], "conifer": [], "blossom": [], "autumn": [], "bush": [], "boulder": [], "cliff": [], "pebble": [], "pillar": []}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_base
 	for t in TREE_CANDIDATES:
@@ -235,6 +286,20 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 				elif grove < -0.48:
 					kind = "autumn"
 				result[kind].push_back([Vector3(x, h - 0.15, z), yaw, scale, random])
+	# Karst pillars: one or two per chunk in their zone, on low ground and in the shallows.
+	rng.seed = seed_base + 5
+	for t in 2:
+		var x := ox + rng.randf() * p_size
+		var z := oz + rng.randf() * p_size
+		var roll := rng.randf()
+		var yaw := rng.randf() * TAU
+		var scale := rng.randf_range(0.9, 1.8)
+		var random := rng.randf()
+		var h := height_at(x, z)
+		if roll < karst_at(x, z) * 0.35 and h < 40.0 and path_at(x, z, h) < 0.1:
+			result.pillar.push_back([Vector3(x, h - 1.0, z), yaw, scale, random])
+			var top_y: float = h - 1.0 + nature.pillar_top * scale
+			result["conifer" if random < 0.5 else "broadleaf"].push_back([Vector3(x, top_y - 0.3, z), yaw, scale * 0.7, random])
 	if not p_small:
 		return result
 	rng.seed = seed_base + 2
@@ -251,7 +316,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		if roll < 0.06 + f * (1.0 - f) * 1.8 and h < SNOW_HEIGHT - 20.0 and h > WATER_LEVEL + 2.0 and path_at(x, z, h) < 0.1:
 			result.bush.push_back([Vector3(x, h - 0.05, z), yaw, scale, random])
 	rng.seed = seed_base + 3
-	for t in 10:
+	for t in 22:
 		var x := ox + rng.randf() * p_size
 		var z := oz + rng.randf() * p_size
 		var roll := rng.randf()
@@ -261,11 +326,12 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		var h := height_at(x, z)
 		var slope := absf(height_at(x + 2.0, z) - h) + absf(height_at(x, z + 2.0) - h)
 		if slope > 1.7:
-			if roll < 0.5:
-				result.cliff.push_back([Vector3(x, h - 0.8, z), yaw, scale * 2.0, random])
-		elif roll < 0.1:
+			# rock walls (plateau edges, river banks): stacked stones along them
+			if roll < 0.75:
+				result.cliff.push_back([Vector3(x, h - 0.8, z), yaw, scale * 2.2, random])
+		elif roll < 0.05:
 			result.boulder.push_back([Vector3(x, h - 0.25, z), yaw, scale, random])
-		elif roll < 0.35:
+		elif roll < 0.17:
 			result.pebble.push_back([Vector3(x, h - 0.05, z), yaw, scale * 0.5, random])
 	return result
 
