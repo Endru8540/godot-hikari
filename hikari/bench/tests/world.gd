@@ -7,6 +7,8 @@ const VIEWS := [
 	["ground", Vector3(40, 0, 40), 1.7, Vector3(0.3, -0.05, 1.0)],
 	["hill", Vector3(300, 0, 520), 30.0, Vector3(1.0, -0.15, 0.4)],
 	["meadow", Vector3(330, 0, 470), 1.7, Vector3(1.0, -0.12, 0.3)],
+	["cliff", Vector3(352, 0, -142), 5.0, Vector3(0.7, -0.02, -0.7)],
+	["hillside", Vector3(372, 0, -163), 1.8, Vector3(0.7, -0.3, -0.7)],
 	["path", Vector3(-14, 0, 20), 1.8, Vector3(0.62, -0.18, -0.78)],
 	["lake", Vector3(-320, 0, 330), 1.7, Vector3(0.0, -0.18, 1.0)],
 	["lake_air", Vector3(-320, 0, 250), 60.0, Vector3(0.0, -0.45, 1.0)],

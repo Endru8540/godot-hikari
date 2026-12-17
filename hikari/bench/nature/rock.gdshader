@@ -21,9 +21,9 @@ uniform float normal_strength : hint_range(0.0, 2.0) = 0.7;
 uniform float blend_sharpness : hint_range(1.0, 16.0) = 4.0;
 
 group_uniforms colors;
-uniform vec3 rock_light : source_color = vec3(0.78, 0.80, 0.80);
-uniform vec3 rock_dark : source_color = vec3(0.52, 0.58, 0.66);
-uniform vec3 patch_color : source_color = vec3(0.70, 0.72, 0.74);
+uniform vec3 rock_light : source_color = vec3(0.68, 0.66, 0.61);
+uniform vec3 rock_dark : source_color = vec3(0.43, 0.46, 0.52);
+uniform vec3 patch_color : source_color = vec3(0.6, 0.6, 0.57);
 uniform float patch_scale : hint_range(0.5, 50.0) = 6.0;       // м
 uniform float texture_contrast : hint_range(0.0, 3.0) = 1.2;
 uniform vec3 crack_color : source_color = vec3(0.30, 0.34, 0.42);   // рисованные трещины
@@ -38,7 +38,7 @@ uniform float moss_softness : hint_range(0.01, 0.5) = 0.08;
 group_uniforms lighting;
 uniform vec3 light_tint : source_color = vec3(1.0, 0.95, 0.84);
 uniform vec3 shadow_tint : source_color = vec3(0.58, 0.66, 0.84);
-uniform float shadow_level : hint_range(0.0, 1.0) = 0.58;
+uniform float shadow_level : hint_range(0.0, 1.0) = 0.5;
 uniform float terminator_softness : hint_range(0.01, 1.0) = 0.25;
 uniform float rim_strength : hint_range(0.0, 1.0) = 0.12;
 

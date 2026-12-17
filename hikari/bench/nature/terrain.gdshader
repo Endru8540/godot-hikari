@@ -16,6 +16,13 @@ uniform sampler2D grass_strokes : filter_linear_mipmap, repeat_enable, hint_defa
 uniform float strokes_tiling = 0.33;
 uniform float strokes_contrast = 0.9;
 uniform float grass_brightness = 1.0;
+// Where the grass blades around the player end (BenchGrass sets it): from a distance the blades read lighter and
+// yellower than the ground (their lit tips), so the ground takes that colour toward the edge and the edge vanishes.
+uniform float grass_end = 36.0;
+uniform vec3 grass_far_tint = vec3(1.1, 1.1, 0.93);
+uniform float form_shading : hint_range(0.0, 1.0) = 0.28;
+// Large painted patches of light and deep green over the meadows, seen where the grass blades do not cover the ground.
+uniform float macro_patches : hint_range(0.0, 1.0) = 1.0;
 
 group_uniforms earth_layer;
 uniform sampler2D dirt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
@@ -154,7 +161,15 @@ void fragment() {
 
 	// Grass colour (with its large soft variation, made by the world source) from the vertices.
 	vec3 base = v_base;
+	if (macro_patches > 0.0) {
+		float big = texture(noise_map, a.xz / 140.0 + vec2(0.17, 0.61)).r;
+		float mid = texture(noise_map, a.xz / 37.0 + vec2(0.53, 0.29)).g;
+		vec3 patch = mix(vec3(0.84, 0.93, 0.9), vec3(1.12, 1.08, 0.86), smoothstep(0.32, 0.68, big));
+		patch *= 0.92 + mid * 0.16;
+		base *= mix(vec3(1.0), patch, macro_patches);
+	}
 	vec3 col = base * grass_brightness;
+	col *= mix(vec3(1.0), grass_far_tint, smoothstep(grass_end * 0.6, grass_end * 1.1, dist) * (1.0 - max(max(v_weights.r, v_weights.g), max(v_weights.b, v_weights.a))));
 	if (detail > 0.0) {
 		// Painted grass strokes up close.
 		float strokes = grey_tiled(grass_strokes, a.xz * strokes_tiling, v_tile);
@@ -216,7 +231,10 @@ void light() {
 	float wrapped = (ndl + wrap) / (1.0 + wrap);
 	float lit = smoothstep(0.0, terminator_softness, wrapped) * ATTENUATION * v_cloud;
 	vec3 tint = mix(shadow_tint, light_tint, lit);
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(0.35, 1.0, lit);
+	// Soft form shading inside the light, so hills read by their slopes as in a painting (the toon step alone leaves
+	// a whole sunlit hill one flat colour).
+	float form = mix(1.0 - form_shading, 1.0, smoothstep(0.1, 0.9, ndl));
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * tint * mix(0.35, form, lit);
 	if (v_sand > 0.01) {
 		// Sand glints: a few grains, each a tiny mirror tilted its own way, flash when they reflect the sun to the eye.
 		vec2 cell = floor((v_world.xz + hikari_world_origin.xz) * sparkle_grain);

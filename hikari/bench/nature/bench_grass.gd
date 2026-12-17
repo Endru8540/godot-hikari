@@ -178,6 +178,8 @@ func _rebuild_tiles() -> void:
 	materials.flowers.set_shader_parameter("fade_end", near_end * 0.85)
 	materials.spikes.set_shader_parameter("fade_start", tile_size * 0.9)
 	materials.spikes.set_shader_parameter("fade_end", tile_size * 1.4)
+	if source and source.nature:
+		source.nature.materials.terrain.set_shader_parameter("grass_end", far_end)
 
 
 func _add_tile(p_kind: String, p_offset: Vector2i) -> void:

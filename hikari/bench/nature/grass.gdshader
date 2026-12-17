@@ -135,6 +135,11 @@ void vertex() {
 	v_rand = fract(COLOR.b + INSTANCE_CUSTOM.r);
 	v_root = root.xz;
 	v_base = textureLod(color_map, map_uv(root.xz), 2.0).rgb;
+	// The ground's large painted patches (terrain.gdshader: macro_patches), so blades and ground match.
+	vec2 abs_root = root.xz + hikari_world_origin.xz;
+	float big = textureLod(noise_map, abs_root / 140.0 + vec2(0.17, 0.61), 0.0).r;
+	float mid = textureLod(noise_map, abs_root / 37.0 + vec2(0.53, 0.29), 0.0).g;
+	v_base *= mix(vec3(0.84, 0.93, 0.9), vec3(1.12, 1.08, 0.86), smoothstep(0.32, 0.68, big)) * (0.92 + mid * 0.16);
 	// Yellow-green patches across the field (per clump).
 	v_macro = smoothstep(0.35, 0.65, textureLod(noise_map, (root.xz + hikari_world_origin.xz) / macro_scale, 0.0).r);
 	// Cloud shadow per vertex (soft and large: per-pixel sampling bought nothing but a texture read per pixel).
