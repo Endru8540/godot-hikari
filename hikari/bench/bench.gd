@@ -294,6 +294,13 @@ func _build_streamed_world() -> void:
 	world_node.focus = camera
 	world_node.origin_shifted.connect(func(offset: Vector3): orbit_target -= offset)
 	add_child(world_node)
+	var ambient := BenchAmbient.new()
+	ambient.name = "Ambient"
+	ambient.world = world_source
+	ambient.world_node = world_node
+	ambient.camera = camera
+	ambient.atmosphere = atmosphere_node
+	add_child(ambient)
 	var lakes := BenchWater.new()
 	lakes.name = "Lakes"
 	lakes.world = world_node

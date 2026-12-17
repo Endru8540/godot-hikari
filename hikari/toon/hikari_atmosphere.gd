@@ -96,6 +96,8 @@ const CLOUD_ATLAS := "res://hikari_toon/hikari_cloud_atlas.png"
 var _clock := -1.0
 ## The painted sky's keys for the current hour (HikariSkyKeys.at), for HikariClouds.
 var painted_keys := {}
+## 0 by day .. 1 at night (read by effects that only show at night, e.g. fireflies).
+var night_amount := 0.0
 signal painted_sky_changed
 var _sky_time := 0.0
 static var _globals_ready := false
@@ -226,6 +228,7 @@ func apply() -> void:
 
 	# Night: the moon rises opposite the sun and lights the world with a cool, dim light (anime nights stay readable).
 	var night := smoothstep(0.02, -0.14, dir.y)
+	night_amount = night
 	var moon_dir := -dir
 	if sun:
 		# The light shines from the sun (or moon) toward the scene (-Z of its basis points along the light).

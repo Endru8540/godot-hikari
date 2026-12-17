@@ -51,6 +51,8 @@ func _init() -> void:
 		m.set_shader_parameter("map_resolution", float(RES))
 		m.set_shader_parameter("map_world_size", WINDOW)
 		m.set_shader_parameter("density", 0.0) # Until the first maps are in.
+		if kind.begins_with("grass"):
+			m.set_shader_parameter("clump_map", load(DIR + "grass_clumps.png"))
 		materials[kind] = m
 	# Colours: a deep meadow green with warm tips (the defaults read lime under the warm sun).
 	for kind in ["grass", "grass_far"]:

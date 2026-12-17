@@ -45,6 +45,15 @@ uniform float wind_speed : hint_range(0.0, 10.0) = 1.6;
 uniform float wind_wave_scale : hint_range(0.01, 2.0) = 0.25;  // частота «волн» по полю
 uniform float gust_strength : hint_range(0.0, 2.0) = 0.6;
 
+group_uniforms clumps;
+// Clumps (as in published open-world grass breakdowns): Voronoi cells of ~2.7 m, the blades of a cell share a
+// height, a lean and a tint and lean in toward the cell's middle (tools/gen_grass_clumps.py).
+uniform sampler2D clump_map : filter_nearest, repeat_enable;
+uniform float clump_size = 32.0;              // metres per map tile (12 cells)
+uniform float clump_strength : hint_range(0.0, 2.0) = 1.0;
+uniform float clump_color_variation : hint_range(0.0, 0.5) = 0.16;
+varying float v_clump;
+
 group_uniforms interaction;
 uniform vec3 player_position = vec3(0.0, -1000.0, 0.0);
 uniform float push_radius : hint_range(0.1, 5.0) = 1.3;
@@ -112,6 +121,8 @@ void vertex() {
 	fade *= smoothstep(near_fade_start, near_fade_end, distance(root + vec3(0.0, 0.3, 0.0), MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
 	float s = allow * fade;
 	float t = UV.y;
+	vec4 cl = textureLod(clump_map, (root.xz + hikari_world_origin.xz) / clump_size, 0.0);
+	v_clump = cl.g;
 
 	// ветер: бегущие волны + порывы
 	vec2 wd = normalize(wind_direction + vec2(1e-4));
@@ -120,6 +131,10 @@ void vertex() {
 	float sway = (sin(phase) * 0.5 + 0.5) * 0.7 + gust * gust_strength;
 	v_wave = sway;
 	vec3 bend = vec3(wd.x, 0.0, wd.y) * sway * wind_strength * t * t;
+	// clump: tips lean in toward the cell's middle, the whole cell a little to one side
+	vec2 to_c = cl.ba * 2.0 - 1.0;
+	float lean_a = cl.g * 6.2832;
+	bend += (vec3(to_c.x, 0.0, to_c.y) * 0.24 + vec3(cos(lean_a), 0.0, sin(lean_a)) * 0.1) * t * t * clump_strength;
 	bend.y -= length(bend) * 0.35;
 
 	// пригибание вокруг игрока
@@ -131,7 +146,7 @@ void vertex() {
 	bend += vec3(pd.x, 0.0, pd.y) * push * push_strength * t;
 	local.y *= 1.0 - push * 0.55;
 
-	local.y *= height_scale;
+	local.y *= height_scale * mix(1.0, mix(0.7, 1.3, cl.r), clamp(clump_strength, 0.0, 1.0));
 	VERTEX = vec3(root.x, ground, root.z) + (local + bend) * s;
 	NORMAL = normalize(mix(vec3(0.0, 1.0, 0.0), NORMAL, normal_blend));
 	v_t = t;
@@ -153,6 +168,7 @@ void fragment() {
 	vec3 tip = mix(tip_color, tip_color_alt, v_macro * 0.6);
 	vec3 base_tip = mix(v_base * (1.0 + tip_lighten), tip, tip_tint);
 	base_tip *= 1.0 + (v_rand - 0.5) * color_variation;
+	base_tip *= 1.0 + (v_clump - 0.5) * clump_color_variation;
 	vec3 root = mix(v_base * (1.0 - root_darken), root_color, 0.25);
 	vec3 col = mix(root, base_tip, pow(clamp(v_t, 0.0, 1.0), 0.75));
 	// Sheen on the crests of the wind waves (bent blades show their lit side).

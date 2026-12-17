@@ -111,6 +111,18 @@ func height_at(x: float, z: float) -> float:
 	return h
 
 
+## Which tree grows here: conifers up high, blossom and autumn groves where the grove field says, broadleaf elsewhere.
+func tree_kind_at(x: float, z: float, h: float) -> String:
+	var grove := _grove.get_noise_2d(x, z)
+	if h > 80.0 or _continent.get_noise_2d(x, z) > 0.3:
+		return "conifer"
+	if grove > 0.42:
+		return "blossom"
+	if grove < -0.48:
+		return "autumn"
+	return "broadleaf"
+
+
 ## Terraced highland zone (0..1).
 func terrace_at(x: float, z: float) -> float:
 	return smoothstep(0.1, 0.3, _terrace.get_noise_2d(x - 1517.0, z + 811.0))
@@ -284,14 +296,7 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 		if keep_roll < forest_at(x, z, h) * 0.9 + 0.015 and h < SNOW_HEIGHT - 10.0 and h > WATER_LEVEL + 2.5:
 			var slope := absf(height_at(x + 1.0, z) - h) + absf(height_at(x, z + 1.0) - h)
 			if slope < 0.75 and path_at(x, z, h) < 0.1:
-				var kind := "broadleaf"
-				var grove := _grove.get_noise_2d(x, z)
-				if h > 80.0 or _continent.get_noise_2d(x, z) > 0.3:
-					kind = "conifer"
-				elif grove > 0.42:
-					kind = "blossom"
-				elif grove < -0.48:
-					kind = "autumn"
+				var kind := tree_kind_at(x, z, h)
 				result[kind].push_back([Vector3(x, h - 0.15, z), yaw, scale, random])
 	# Karst pillars: one or two per chunk in their zone, on low ground and in the shallows.
 	rng.seed = seed_base + 5

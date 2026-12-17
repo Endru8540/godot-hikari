@@ -95,9 +95,12 @@ void vertex() {
 	float h = clamp(VERTEX.y / tree_height, 0.0, 1.5);
 	vec2 wd = normalize(wind_direction + vec2(1e-4));
 	float ph = dot(origin.xz + hikari_world_origin.xz, vec2(0.13, 0.17));
+	// Gusts: the grass's gust noise scrolling with the wind (one wind for the grass, trees and bushes).
+	float gust = textureLod(noise_map, (origin.xz + hikari_world_origin.xz) * 0.02 - wd * TIME * 0.04, 0.0).r;
 	float sway = sin(TIME * sway_speed + ph) * 0.6 + sin(TIME * sway_speed * 2.3 + ph * 1.7) * 0.25;
+	sway = sway * (0.45 + gust * 1.1) + gust * 0.6;   // leans with the gust, swings harder in it
 	vec3 offs = vec3(wd.x, 0.0, wd.y) * sway * sway_strength * h * h;
-	offs += NORMAL * sin(TIME * 4.0 + COLOR.b * 30.0 + ph) * flutter_strength * (1.0 - UV.y) * 1.6;
+	offs += NORMAL * sin(TIME * (4.0 + gust * 3.0) + COLOR.b * 30.0 + ph) * flutter_strength * (0.6 + gust) * (1.0 - UV.y) * 1.6;
 	VERTEX += cam_r * corner.x + cam_u * corner.y + (vec4(offs, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4);
 	v_nw = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	float dist = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xyz, origin);

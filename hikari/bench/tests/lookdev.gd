@@ -88,6 +88,12 @@ func _ready() -> void:
 	world.source = source
 	world.focus = cam
 	add_child(world)
+	var ambient := BenchAmbient.new()
+	ambient.world = source
+	ambient.world_node = world
+	ambient.camera = cam
+	ambient.atmosphere = atmosphere
+	add_child(ambient)
 	var lakes := BenchWater.new()
 	lakes.world = world
 	lakes.level = BenchWorld.WATER_LEVEL

@@ -42,7 +42,9 @@ void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (sway_strength > 0.0) {
 		float ph = dot(w.xz + hikari_world_origin.xz, vec2(0.21, 0.17));
-		vec3 offs = vec3(sin(TIME * 1.7 + ph), 0.0, cos(TIME * 1.3 + ph * 1.3)) * sway_strength * COLOR.a * COLOR.a;
+		vec2 wd = normalize(vec2(1.0, 0.3));
+		float gust = textureLod(noise_map, (origin.xz + hikari_world_origin.xz) * 0.02 - wd * TIME * 0.04, 0.0).r;
+		vec3 offs = (vec3(sin(TIME * 1.7 + ph), 0.0, cos(TIME * 1.3 + ph * 1.3)) * (0.5 + gust) + vec3(wd.x, 0.0, wd.y) * gust * 1.2) * sway_strength * COLOR.a * COLOR.a;
 		float sc = length(MODEL_MATRIX[0].xyz);
 		VERTEX += (vec4(offs, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4);
 	}

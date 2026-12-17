@@ -89,7 +89,8 @@ void vertex() {
 	float t = clamp(COLOR.r * 0.0 + local.y / 0.9, 0.0, 1.0);
 	vec2 wd = normalize(wind_direction + vec2(1e-4));
 	float phase = dot(root.xz + hikari_world_origin.xz, wd) * wind_wave_scale - TIME * wind_speed;
-	vec3 bend = vec3(wd.x, 0.0, wd.y) * (sin(phase) * 0.5 + 0.5) * wind_strength * t;
+	float gust = textureLod(noise_map, (root.xz + hikari_world_origin.xz) * 0.02 - wd * TIME * 0.04, 0.0).r;
+	vec3 bend = vec3(wd.x, 0.0, wd.y) * ((sin(phase) * 0.5 + 0.5) * 0.7 + gust * 0.6) * wind_strength * t;
 	vec3 d = root - player_position;
 	float dl = length(d.xz);
 	float push = (1.0 - smoothstep(push_radius * 0.35, push_radius, dl)) * (1.0 - smoothstep(1.5, 3.0, abs(d.y)));
