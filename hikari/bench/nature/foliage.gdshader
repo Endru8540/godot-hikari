@@ -1,14 +1,12 @@
 // =============================================================================
-//  Stylized Foliage v2 — пушистые кроны из billboard-карточек (alpha-scissor).
-//  Меш (MeshFactory): все 4 вершины карточки в её центре, угол — в UV2
-//  (уже повёрнут и отмасштабирован). Здесь карточка разворачивается к камере
-//  -> крона цельная и пушистая с любой стороны, без дыр и «рёбер».
-//  NORMAL — нормаль прокси-формы кроны (сферы/конуса): свет ложится мягко и
-//  цельно, как на рисованных деревьях; задняя сторона не «переворачивает» свет.
-//  Свет: два тона (тёплый свет / холодная тень), subsurface-кромка на контровом
-//  солнце, светлый rim по силуэту, затенение внутри кроны, тени облаков.
-//  В проходе теней карточки разворачиваются к солнцу — тень полная.
-//  COLOR: r — высота в кроне, g — глубина внутри, b — случайное.
+//  Stylized Foliage v3 — anime open-world tree leaves.
+//  Mesh (MeshFactory._leaf_insert): fixed leaf inserts, each a leaf-spray card folded along its twig, growing out
+//  of the clumps (no camera-facing). Texture channels (own "LSAB"-like layout, tools/gen_leaf_lsab.py):
+//    R leaf detail (per-leaf tone, darker petiole, lighter tip and half, midrib/edge lines)
+//    G per-leaf random (colour variation between leaves)   B twig mask   A alpha
+//  Light: NORMAL is the crown's spherical proxy normal, so the whole crown is lit as one form (banded light /
+//  cool shadow, light top), the texture only adds the leaves' own detail; backlit edges glow (SSS).
+//  COLOR: r height in the crown, g depth inside, b random, a 1 on inserts / 0 on the solid clump cores.
 // =============================================================================
 shader_type spatial;
 render_mode cull_disabled, specular_disabled;
@@ -17,7 +15,7 @@ render_mode cull_disabled, specular_disabled;
 global uniform vec3 hikari_world_origin;
 
 group_uniforms texture_group;
-uniform sampler2D leaf_texture : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D leaf_texture : filter_linear_mipmap_anisotropic, repeat_disable;  // data channels, linear
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.45;
 uniform float card_scale : hint_range(0.2, 3.0) = 1.0;
 
@@ -27,7 +25,9 @@ uniform vec3 leaf_mid : source_color = vec3(0.24, 0.56, 0.30);
 uniform vec3 leaf_light : source_color = vec3(0.58, 0.80, 0.36);
 uniform float gradient_bias : hint_range(-1.0, 1.0) = 0.0;
 uniform float hue_variation : hint_range(0.0, 1.0) = 0.2;
-uniform float texture_detail : hint_range(0.0, 1.0) = 0.15;    // сколько тона берём из рисунка листьев
+uniform float texture_detail : hint_range(0.0, 1.5) = 0.75;    // how much of the leaves' own drawing shows
+uniform float leaf_variation : hint_range(0.0, 1.0) = 0.22;    // per-leaf tone/hue spread (texture G)
+uniform vec3 twig_color : source_color = vec3(0.32, 0.24, 0.18);
 
 group_uniforms wind;
 uniform vec2 wind_direction = vec2(1.0, 0.3);
@@ -40,12 +40,12 @@ group_uniforms lighting;
 uniform vec3 shadow_tint : source_color = vec3(0.40, 0.52, 0.80);
 uniform float shadow_level : hint_range(0.0, 1.0) = 0.55;
 uniform float self_shadow : hint_range(0.0, 1.0) = 0.1;     // вес карты теней на кроне
-uniform float wrap : hint_range(0.0, 1.0) = 0.35;
-uniform float terminator_softness : hint_range(0.01, 1.0) = 0.5;
+uniform float wrap : hint_range(0.0, 1.0) = 0.3;
+uniform float terminator_softness : hint_range(0.01, 1.0) = 0.28;
 uniform vec3 subsurface_color : source_color = vec3(1.0, 0.92, 0.45);
 uniform float subsurface_strength : hint_range(0.0, 4.0) = 1.4;
 uniform vec3 rim_color : source_color = vec3(0.85, 1.0, 0.75);
-uniform float rim_strength : hint_range(0.0, 1.0) = 0.35;
+uniform float rim_strength : hint_range(0.0, 1.0) = 0.15;
 
 group_uniforms ambient_occlusion;
 uniform float ao_strength : hint_range(0.0, 1.0) = 0.6;
@@ -92,7 +92,7 @@ void vertex() {
 	float ph = dot(origin.xz + hikari_world_origin.xz, vec2(0.13, 0.17));
 	float sway = sin(TIME * sway_speed + ph) * 0.6 + sin(TIME * sway_speed * 2.3 + ph * 1.7) * 0.25;
 	vec3 offs = vec3(wd.x, 0.0, wd.y) * sway * sway_strength * h * h;
-	offs += NORMAL * sin(TIME * 4.0 + COLOR.b * 30.0 + ph) * flutter_strength;
+	offs += NORMAL * sin(TIME * 4.0 + COLOR.b * 30.0 + ph) * flutter_strength * (1.0 - UV.y) * 1.6;
 	VERTEX += cam_r * corner.x + cam_u * corner.y + (vec4(offs, 0.0) * MODEL_MATRIX).xyz / max(sc * sc, 1e-4);
 	v_nw = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	float dist = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xyz, origin);
@@ -106,27 +106,33 @@ void vertex() {
 
 void fragment() {
 	vec4 tex = texture(leaf_texture, UV);
-	// Solid core of a leaf clump: darker (reads as depth), mottled like the leaves around it instead of a flat
-	// smooth patch.
-	// The leaf drawing projected across the core, so it reads as dense leaves, not a smooth shell.
-	vec4 leaves = texture(leaf_texture, v_local.xz * 0.55 + v_local.yy * vec2(0.35, -0.2) + v_inst);
-	float tone = mix(0.3, leaves.r * 0.85, leaves.a);
-	tex = mix(tex, vec4(vec3(tone), 1.0), v_core);
+	// Solid clump core: the leaf drawing projected across it, so it reads as dense leaves deep in the crown.
+	// (the texture does not repeat: wrapped by hand, with the real gradients so the mip level stays right)
+	vec2 cuv = v_local.xz * 0.7 + v_local.yy * vec2(0.45, -0.3) + v_inst * 7.0;
+	vec4 leaves = textureGrad(leaf_texture, fract(cuv), dFdx(cuv), dFdy(cuv));
+	vec4 core = vec4(mix(0.22, leaves.r * 0.8, leaves.a), leaves.g, 0.0, 1.0);
+	tex = mix(tex, core, v_core);
 	if (v_fade < dither(FRAGCOORD.xy)) {
 		discard;
 	}
-	// тон: верх и внешняя сторона светлее, рисунок листьев добавляет «мазки»
-	float g = clamp(0.33 + v_nw.y * 0.42 + COLOR.r * 0.22 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
+	// Crown tone: the top and outside lighter (the crown as one form), the leaves' own drawing on top of it.
+	float g = clamp(0.32 + v_nw.y * 0.34 + COLOR.r * 0.24 + gradient_bias, 0.0, 1.0);
+	g = clamp(g + (tex.r - 0.62) * texture_detail * 0.7, 0.0, 1.0);
 	vec3 col = g < 0.5 ? mix(leaf_dark, leaf_mid, g * 2.0) : mix(leaf_mid, leaf_light, g * 2.0 - 1.0);
-	col *= 1.0 + (v_inst - 0.5) * hue_variation + (COLOR.b - 0.5) * 0.04;
+	// Leaf by leaf a little lighter / darker, a touch warmer or cooler: separate leaves, not one green patch.
+	float lv = tex.g - 0.5;
+	col *= 1.0 + lv * leaf_variation;
+	col = mix(col, col * vec3(1.06, 1.02, 0.9), max(lv, 0.0) * leaf_variation * 2.0);
+	col *= 1.0 + (v_inst - 0.5) * hue_variation;
 	col *= 1.0 - ao_strength * COLOR.g * 0.5;
-	// Cards seen edge-on would smear into thin streaks: they fade out at grazing angles (the card's own facing from the
-	// screen-space derivatives; the shading uses the crown's spherical normal instead).
+	col = mix(col, twig_color * (0.7 + 0.6 * g), tex.b * (1.0 - v_core));
+	// Inserts seen edge-on would smear into streaks: they thin out at grazing angles (the card's own facing from the
+	// screen-space derivatives; the light uses the crown's normal).
 	vec3 card_n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 	float facing = abs(dot(card_n, normalize(VIEW)));
-	ALPHA = tex.a * mix(smoothstep(0.12, 0.38, facing), 1.0, v_core);
+	ALPHA = tex.a * mix(smoothstep(0.1, 0.36, facing), 1.0, v_core);
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
-	NORMAL = normalize((VIEW_MATRIX * vec4(v_nw, 0.0)).xyz);   // без переворота на «задней» стороне
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_nw, 0.0)).xyz);   // the crown's normal on both sides of the card
 	if (capture_mode) {
 		ALBEDO = vec3(0.0);
 		EMISSION = col;

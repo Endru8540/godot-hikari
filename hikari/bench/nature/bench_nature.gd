@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "res://nature/"
 # Tree kinds: [mesh builder seed or kind, leaves material, impostor texture, impostor size (w, h)].
 const TREE_KINDS := ["broadleaf", "conifer", "blossom", "autumn"]
-const IMPOSTOR_SIZE := {"broadleaf": Vector2(9.6, 10.2), "conifer": Vector2(6.0, 9.6), "blossom": Vector2(9.6, 10.2), "autumn": Vector2(9.6, 10.2)}
+const IMPOSTOR_SIZE := {"broadleaf": Vector2(9.6, 10.2), "conifer": Vector2(7.8, 10.4), "blossom": Vector2(9.6, 10.2), "autumn": Vector2(9.6, 10.2)}
 const FOLIAGE_END := 90.0 # Full trees fade out at this distance; impostors fade in from IMPOSTOR_START.
 const IMPOSTOR_START := 80.0
 
@@ -28,11 +28,11 @@ func _init() -> void:
 	var rock: Shader = load(DIR + "rock.gdshader")
 	var impostor: Shader = load(DIR + "impostor.gdshader")
 	var leaves := {
-		"broadleaf": {"leaf_texture": "leaf_clump.png"},
-		"conifer": {"leaf_texture": "conifer_card.png", "leaf_dark": Color(0.12, 0.36, 0.3), "leaf_mid": Color(0.24, 0.55, 0.38), "leaf_light": Color(0.52, 0.76, 0.46), "tree_height": 9.0, "subsurface_strength": 0.8, "rim_strength": 0.45},
-		"blossom": {"leaf_texture": "leaf_clump.png", "leaf_dark": Color(0.74, 0.46, 0.66), "leaf_mid": Color(0.97, 0.7, 0.84), "leaf_light": Color(1.0, 0.9, 0.95), "shadow_tint": Color(0.6, 0.55, 0.88), "subsurface_color": Color(1.0, 0.82, 0.9), "subsurface_strength": 1.2},
-		"autumn": {"leaf_texture": "leaf_clump.png", "leaf_dark": Color(0.7, 0.4, 0.08), "leaf_mid": Color(0.96, 0.72, 0.12), "leaf_light": Color(1.0, 0.92, 0.4), "shadow_tint": Color(0.6, 0.5, 0.7), "subsurface_color": Color(1.0, 0.85, 0.35), "subsurface_strength": 1.8},
-		"bush": {"leaf_texture": "leaf_clump.png", "leaf_dark": Color(0.16, 0.42, 0.2), "leaf_mid": Color(0.34, 0.64, 0.26), "leaf_light": Color(0.66, 0.86, 0.34), "sway_strength": 0.05, "tree_height": 1.6},
+		"broadleaf": {"leaf_texture": "leaf_spray_broad.png", "leaf_dark": Color(0.07, 0.3, 0.22), "leaf_mid": Color(0.2, 0.52, 0.24), "leaf_light": Color(0.56, 0.8, 0.28)},
+		"conifer": {"leaf_texture": "leaf_spray_fir.png", "twig_color": Color(0.1, 0.24, 0.2), "leaf_dark": Color(0.03, 0.2, 0.21), "leaf_mid": Color(0.08, 0.33, 0.3), "leaf_light": Color(0.27, 0.54, 0.4), "tree_height": 9.0, "subsurface_strength": 0.9, "rim_strength": 0.2},
+		"blossom": {"leaf_texture": "leaf_spray_blossom.png", "leaf_dark": Color(0.8, 0.45, 0.64), "leaf_mid": Color(0.97, 0.66, 0.8), "leaf_light": Color(1.0, 0.84, 0.9), "twig_color": Color(0.36, 0.22, 0.24), "shadow_tint": Color(0.6, 0.55, 0.88), "subsurface_color": Color(1.0, 0.82, 0.9), "subsurface_strength": 1.2},
+		"autumn": {"leaf_texture": "leaf_spray_ginkgo.png", "leaf_dark": Color(0.78, 0.46, 0.05), "leaf_mid": Color(0.98, 0.74, 0.08), "leaf_light": Color(0.99, 0.88, 0.3), "shadow_tint": Color(0.6, 0.5, 0.7), "subsurface_color": Color(1.0, 0.85, 0.35), "subsurface_strength": 1.8},
+		"bush": {"leaf_texture": "leaf_spray_round.png", "leaf_dark": Color(0.16, 0.42, 0.2), "leaf_mid": Color(0.34, 0.64, 0.26), "leaf_light": Color(0.66, 0.86, 0.34), "sway_strength": 0.05, "tree_height": 1.6},
 	}
 	for kind: String in leaves:
 		var m := ShaderMaterial.new()

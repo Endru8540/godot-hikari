@@ -216,29 +216,97 @@ static func _leaf_card(st: SurfaceTool, rng: RandomNumberGenerator, center: Vect
 		st.add_vertex(corners[idx])
 
 
+## Spherical "proxy" normal for the light: mostly the whole crown's form (leaves lit as one mass, as in anime trees),
+## a little of the clump's own roundness so the big clumps still read.
+static func _proxy_normal(p: Vector3, blob_c: Vector3, crown_c: Vector3, crown_r: Vector3, cone: bool) -> Vector3:
+	var n_crown: Vector3
+	if cone:
+		var q: = p - crown_c
+		n_crown = Vector3(q.x, crown_r.y, q.z).normalized()
+	else:
+		n_crown = ((p - crown_c) / crown_r).normalized()
+	return (n_crown * 0.82 + (p - blob_c).normalized() * 0.18 + Vector3.UP * 0.08).normalized()
+
+
+## A leaf insert (the way anime open-world trees are built): one leaf-spray card folded along its twig (the texture's
+## stem runs up the middle, its base at the root), the two halves dipped down like a shallow roof, the tip drooping.
+## It grows from `root` along `grow` and stays fixed (no camera-facing). UV.y 1 at the root, 0 at the tip (wind uses it).
+static func _leaf_insert(st: SurfaceTool, rng: RandomNumberGenerator, root: Vector3, grow: Vector3, length: float,
+		fold: float, droop: float, segs: int, blob_c: Vector3, crown_c: Vector3, crown_r: Vector3, y0: float, h: float,
+		cone: = false, face: = Vector3.ZERO) -> void:
+	var g: = grow.normalized()
+	var ridge: Vector3
+	var side: Vector3
+	if face != Vector3.ZERO:
+		# lies on the crown like a scale: the card's face looks outward (`face`), the twig runs up along it
+		side = g.cross(face).normalized()
+		side = side.rotated(g, rng.randf_range(-0.35, 0.35))
+		ridge = side.cross(g).normalized()
+		if ridge.dot(face) < 0.0:
+			ridge = -ridge
+			side = -side
+	else:
+		# a branch shelf (firs): ridge up, the halves hang down
+		var hint: = Vector3.UP if absf(g.y) < 0.85 else Vector3(rng.randfn(), 0, rng.randfn()).normalized()
+		side = g.cross(hint).normalized()
+		side = side.rotated(g, rng.randf_range(-0.4, 0.4))
+		ridge = side.cross(g).normalized()
+		if ridge.y < 0.0:
+			ridge = -ridge
+			side = -side
+	var half_w: = length * 0.5
+	var r: = rng.randf()
+	var rows: = []
+	for k in segs + 1:
+		var t: = float(k) / segs
+		var spine: = root + g * length * t - ridge * droop * length * t * t
+		var row: = []
+		for u in [-1.0, 0.0, 1.0]:
+			var p: Vector3 = spine + side * (u * cos(fold) * half_w) - ridge * (absf(u) * sin(fold) * half_w)
+			row.append([p, Vector2(0.5 + u * 0.5, 1.0 - t)])
+		rows.append(row)
+	for k in segs:
+		for c in 2:
+			var quad: = [rows[k][c], rows[k][c + 1], rows[k + 1][c + 1], rows[k + 1][c]]
+			for idx in [0, 1, 2, 0, 2, 3]:
+				var p: Vector3 = quad[idx][0]
+				st.set_normal(_proxy_normal(p, blob_c, crown_c, crown_r, cone))
+				st.set_uv(quad[idx][1])
+				st.set_uv2(Vector2.ZERO)
+				var inner: = 0.0 if cone else 1.0 - clampf(((p - crown_c) / crown_r).length(), 0.0, 1.0)
+				st.set_color(Color(clampf((p.y - y0) / h, 0.0, 1.0), inner, r, 1.0))
+				st.add_vertex(p)
+
+
+## A leaf clump: inserts growing out of its middle in every direction but down (outward from the crown and a little up,
+## as twigs grow), their leafy tips forming the clump's ragged outline; a small solid core keeps it from looking hollow.
 static func _blob(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, r: float, count: int, card: float,
-		crown_c: Vector3, crown_r: Vector3, y0: float, h: float, cone: = false) -> void:
-
-	var shape: = Vector3(rng.randf_range(0.8, 1.3), rng.randf_range(0.65, 1.05), rng.randf_range(0.8, 1.3))
-	_core(st, rng, c, shape * r * 0.45, crown_c, crown_r, y0, h, cone) # Small: the cards cover it, it only fills gaps.
+		crown_c: Vector3, crown_r: Vector3, y0: float, h: float, cone: = false, segs: = 2, core_size: = 0.0) -> void:
+	var shape: = Vector3(rng.randf_range(0.85, 1.2), rng.randf_range(0.7, 1.0), rng.randf_range(0.85, 1.2))
+	if core_size > 0.0:
+		_core(st, rng, c, shape * r * core_size, crown_c, crown_r, y0, h, cone)
+	var n_out: = (c - crown_c).normalized() if (c - crown_c).length() > 0.2 else Vector3.UP
 	for i in count:
-
-		var d: = Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
-		var outer: = rng.randf() < 0.8
-		var p: = c + d * shape * r * (rng.randf_range(0.8, 1.0) if outer else rng.randf_range(0.3, 0.65))
-		var n_blob: = (p - c).normalized()
-		var n_crown: Vector3
-		if cone:
-			var q: = p - crown_c
-			n_crown = Vector3(q.x, crown_r.y, q.z).normalized()
-		else:
-			n_crown = ((p - crown_c) / crown_r).normalized()
-		var n: = (n_blob * 0.1 + n_crown * 0.9).normalized()
-		var inner: = 1.0 - clampf(((p - crown_c) / crown_r).length(), 0.0, 1.0)
-		# Facing out of the clump, a little up (clumps catch the sky), turned at random about that direction.
-		var face: = (n_blob * 0.65 + n_crown * 0.35 + Vector3.UP * 0.3).normalized()
-		face = face.rotated(Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized(), rng.randf_range(-0.35, 0.35))
-		_leaf_card(st, rng, p, face, card * rng.randf_range(0.85, 1.2), n, clampf((p.y - y0) / h, 0.0, 1.0), inner)
+		# spread evenly over the clump (golden spiral), jittered
+		var fy: = 1.0 - 2.0 * (i + 0.5) / count
+		var ring: = sqrt(maxf(0.0, 1.0 - fy * fy))
+		var phi: = i * 2.39996 + rng.randf() * 0.6
+		var d: = Vector3(cos(phi) * ring, fy, sin(phi) * ring)
+		d = (d + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.15).normalized()
+		# The twig climbs along the clump's surface and leans out of it (~35 deg), the card facing outward: seen from
+		# outside every insert shows its face (no edge-on streaks), the leafy tips stick out of the outline.
+		var out: = (d * 0.75 + n_out * 0.25).normalized()
+		# up along the clump on its upper part, hanging down on its underside (leaves droop under a crown)
+		var dir_v: = Vector3.UP if d.y > -0.3 else Vector3.DOWN
+		var along: = dir_v - out * out.dot(dir_v)
+		if along.length() < 0.25:
+			along = Vector3(rng.randfn(), rng.randfn(), rng.randfn()).cross(out)
+		along = along.normalized().rotated(out, rng.randf_range(-0.6, 0.6))
+		var grow: = (along * 0.6 + out * 0.8).normalized()
+		var root: = c + d * shape * r * rng.randf_range(0.2, 0.5) - grow * card * 0.2
+		var length: = card * rng.randf_range(0.85, 1.15)
+		_leaf_insert(st, rng, root, grow, length, rng.randf_range(0.3, 0.55), rng.randf_range(0.06, 0.18), segs, c,
+			crown_c, crown_r, y0, h, cone, out)
 
 
 static func _core(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, radii: Vector3, crown_c: Vector3,
@@ -291,9 +359,10 @@ static func broadleaf(lod: = 0, seed: = 11) -> ArrayMesh:
 	st.commit(mesh)
 	st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var per: = 22 if lod == 0 else 9
+	var per: = 19 if lod == 0 else 9
 	for bl in blobs:
-		_blob(st, rng, bl[0], bl[1], per if bl[1] < 1.85 else per + 6, 2.0 if lod == 0 else 2.6, crown_c, crown_r, crown_c.y - crown_r.y, crown_r.y * 2.0)
+		_blob(st, rng, bl[0], bl[1], per if bl[1] < 1.85 else per + 4, (2.7 if lod == 0 else 3.1) * bl[1] / 1.6,
+			crown_c, crown_r, crown_c.y - crown_r.y, crown_r.y * 2.0, false, 2 if lod == 0 else 1)
 	_commit_foliage(st, mesh, 1.5)
 	return mesh
 
@@ -318,43 +387,38 @@ static func conifer(lod: = 0, seed: = 21) -> ArrayMesh:
 	var H: = 8.8
 	var R: = 2.9
 
-	var segs: = 8 if lod == 0 else 6
-	var rings: = 8 if lod == 0 else 5
-	for k in rings:
-		var t0: = float(k) / rings
-		var t1: = float(k + 1) / rings
-		for sgi in segs:
-			var a0: = TAU * sgi / segs
-			var a1: = TAU * (sgi + 1) / segs
-			var pts: = []
-			for tt in [[t0, a0], [t1, a0], [t1, a1], [t0, a1]]:
-				var r: = _fir_radius(tt[0], R) * 0.8
-				var dr: = (_fir_radius(minf(tt[0] + 0.01, 1.0), R) - _fir_radius(tt[0], R)) * 0.8 / (0.01 * H)
-				var n: = Vector3(cos(tt[1]), -dr, sin(tt[1])).normalized()
-				pts.append([Vector3(cos(tt[1]) * r, y0 + tt[0] * H, sin(tt[1]) * r), n, tt[0]])
-			for idx in [0, 2, 1, 0, 3, 2]:
-				st.set_normal(pts[idx][1])
-				st.set_uv(Vector2(0.5, 0.5))
-				st.set_uv2(Vector2.ZERO)
-				st.set_color(Color(pts[idx][2], 0.55, 0.5))
-				st.add_vertex(pts[idx][0])
-
-	var step: = 0.5 if lod == 0 else 0.9
-	var y: = y0 + 0.15
-	while y < y0 + H - 0.2:
+	# Fir sprays: inserts growing out of the trunk in whorls, outward and drooping a little (as fir branches do),
+	# a few pointing up at the top. Lit with the cone's normal from the apex.
+	var apex: = Vector3(0, y0 + H, 0)
+	var cone_r: = Vector3(R, R * R / H, R)
+	var step: = 0.62 if lod == 0 else 0.95
+	var y: = y0 + 0.2
+	var whorl: = 0
+	while y < y0 + H - 0.5:
 		var t: = (y - y0) / H
 		var r: = _fir_radius(t, R)
-		var dr: = (_fir_radius(minf(t + 0.01, 1.0), R) - r) / (0.01 * H)
-		var count: = maxi(3, int(TAU * r / (0.7 if lod == 0 else 1.2)))
+		var count: = maxi(4, int(TAU * r / (0.95 if lod == 0 else 1.4)))
 		for k in count:
-			var a: = TAU * (k + rng.randf() * 0.8) / count
-			var rr: = r * rng.randf_range(0.88, 1.02)
-			var p: = Vector3(cos(a) * rr, y + rng.randf_range(-0.12, 0.12), sin(a) * rr)
-			var n: = Vector3(cos(a), -dr, sin(a)).normalized()
-			var size: = lerpf(0.8, 1.2, clampf(r / R, 0.0, 1.0)) * (1.0 if lod == 0 else 1.6)
-			_bb_card(st, rng, p, size, n, t, 0.0)
+			var a: = TAU * (k + 0.5 * (whorl % 2) + rng.randf_range(-0.2, 0.2)) / count
+			var radial: = Vector3(cos(a), 0, sin(a))
+			var root: = Vector3(0, y + rng.randf_range(-0.1, 0.1), 0) + radial * r * 0.25
+			var grow: = (radial + Vector3(0, rng.randf_range(-0.25, 0.05) + 0.9 * t * t, 0)).normalized()   # the top ones turn up
+			var length: = clampf(r * 0.95 + 0.6, 0.9, 3.0) * rng.randf_range(0.9, 1.1)
+			_leaf_insert(st, rng, root, grow, length, rng.randf_range(0.25, 0.45), rng.randf_range(0.12, 0.25),
+				2 if lod == 0 else 1, root, apex, cone_r, y0, H, true)
+		# inner sprays along the trunk, up and out: the crown is dense, the trunk does not show through
+		for k in (2 if lod == 0 else 1):
+			var a: = rng.randf() * TAU
+			var root: = Vector3(0, y, 0)
+			var grow: = (Vector3(cos(a), 0.8, sin(a))).normalized()
+			_leaf_insert(st, rng, root, grow, clampf(r * 0.8 + 0.6, 0.8, 2.2), 0.4, 0.15, 1, root, apex, cone_r, y0, H, true)
 		y += step
-	_bb_card(st, rng, Vector3(0, y0 + H - 0.25, 0), 0.7, Vector3.UP, 1.0, 0.0)
+		whorl += 1
+	for k in 5:
+		var a: = TAU * k / 5.0
+		var tip_root: = Vector3(0, y0 + H - 2.0 + 0.25 * k, 0)
+		_leaf_insert(st, rng, tip_root, (Vector3(cos(a) * 0.45, 1.0, sin(a) * 0.45)).normalized(), 1.5 - 0.12 * k,
+			0.3, 0.08, 1, tip_root, apex, cone_r, y0, H, true)
 	_commit_foliage(st, mesh, 1.0)
 	return mesh
 
@@ -371,11 +435,11 @@ static func bush(lod: = 0, seed: = 31) -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var crown_c: = Vector3(0, 0.7, 0)
 	var crown_r: = Vector3(1.2, 0.8, 1.2)
-	_blob(st, rng, crown_c + Vector3(0, 0.15, 0), 0.75, 24 if lod == 0 else 10, 0.95, crown_c, crown_r, 0.0, 1.6)
+	_blob(st, rng, crown_c + Vector3(0, 0.15, 0), 0.75, 12 if lod == 0 else 6, 1.35, crown_c, crown_r, 0.0, 1.6, false, 2 if lod == 0 else 1)
 	for b in 4:
 		var a: = TAU * b / 4.0 + rng.randf() * 0.5
 		var c: = crown_c + Vector3(cos(a) * 0.6, rng.randf_range(-0.25, 0.1), sin(a) * 0.6)
-		_blob(st, rng, c, rng.randf_range(0.5, 0.65), 15 if lod == 0 else 6, 0.85, crown_c, crown_r, 0.0, 1.6)
+		_blob(st, rng, c, rng.randf_range(0.5, 0.65), 7 if lod == 0 else 4, 1.15, crown_c, crown_r, 0.0, 1.6, false, 1)
 	_commit_foliage(st, mesh, 0.8)
 	return mesh
 
