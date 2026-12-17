@@ -63,9 +63,9 @@ def main():
     block_id = np.zeros((N, N), np.int32)
     for b in range(len(thick)):
         m = band == b
-        n_cuts = int(rng.integers(2, 6))
+        n_cuts = int(rng.integers(1, 3))
         cuts = np.sort(rng.uniform(0, N, n_cuts))
-        slope = rng.uniform(-1.0, 1.0, n_cuts)
+        slope = rng.uniform(-0.3, 0.3, n_cuts)   # joints: near vertical, as in real bedded rock
         local = ys[m] - band_top[m]
         xs = xx[m]
         idx = np.zeros(xs.shape, np.int32)
@@ -108,7 +108,7 @@ def main():
     # normals from the height (wrap)
     hx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * 0.5
     hy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * 0.5
-    k = 60.0
+    k = 75.0
     nx, ny, nz = -hx * k, hy * k, np.ones_like(height)  # texture y up
     ln = np.sqrt(nx * nx + ny * ny + nz * nz)
     nx, ny, nz = nx / ln, ny / ln, nz / ln
@@ -119,15 +119,21 @@ def main():
     shade = np.clip(nx * L[0] + ny * L[1] + nz * L[2], 0, 1)
     cavity = np.clip((wrap_blur(height, 6.0) - height) * 8.0, 0, 1)
     edge_hi = np.clip((height - wrap_blur(height, 3.0)) * 14.0, 0, 1) * (ny > 0.05)
-    tone = 0.5 + (shade - 0.75) * 0.75 + (r_block - 0.5) * 0.16 + edge_hi * 0.22 - cavity * 0.35
+    # The real light comes from the normal map: only a hint of it is painted in (no fight with the sun)
+    tone = 0.52 + (shade - 0.75) * 0.25 + (r_block - 0.5) * 0.22 + edge_hi * 0.1 - cavity * 0.28
+    # weathering: large soft stains and lichen speckles
+    stains = periodic_noise(rng, N, 3, 2)
+    tone += (stains - 0.5) * 0.18
+    lichen = periodic_noise(rng, N, 2, 24)
+    tone += np.clip((lichen - 0.72) * 4.0, 0, 1) * 0.1
     # vertical value shift inside each band: top of a stratum lighter (catches the sky)
     in_band = ((ys - band_top) / np.array(thick, np.float32)[band])
-    tone += (0.5 - in_band) * 0.1
+    tone += (0.5 - in_band) * 0.06
     # brush strokes: noise stretched along x (horizontal dabs following the strata)
     strokes = np.tile(periodic_noise(rng, N // 4, 3, 6), (4, 4))
     strokes = wrap_blur(cv2.resize(strokes, (N, N)), 1.0)
     strokes = cv2.GaussianBlur(np.pad(strokes, 32, mode="wrap"), (61, 1), 0)[32:-32, 32:-32]
-    tone += (strokes - 0.5) * 0.12
+    tone += (strokes - 0.5) * 0.08
     # soft posterization: 6 bands with smooth steps (hand-painted value groups)
     q = tone * 5.0
     tone = (np.floor(q) + np.clip((q - np.floor(q) - 0.5) * 2.0 + 0.5, 0, 1)) / 5.0

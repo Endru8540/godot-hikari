@@ -185,7 +185,7 @@ void fragment() {
 		col = mix(col, da, wd);
 		if (detail > 0.0) {
 			vec2 nn = normal_tiled(ground_normal, a.xz * dirt_tiling, v_tile, false);
-			n_pert += vec3(nn.x, 0.0, nn.y) * dirt_normal_strength * wd * detail;
+			n_pert += vec3(nn.x, 0.0, -nn.y) * dirt_normal_strength * wd * detail; // image up = -z (UV v runs down)
 		}
 	}
 	// Sand.
@@ -196,14 +196,18 @@ void fragment() {
 		col = mix(col, sa, ws);
 		if (detail > 0.0) {
 			vec2 nn = normal_tiled(ground_normal, a.xz * sand_tiling, v_tile, true);
-			n_pert += vec3(nn.x, 0.0, nn.y) * sand_normal_strength * ws * detail;
+			n_pert += vec3(nn.x, 0.0, -nn.y) * sand_normal_strength * ws * detail;
 		}
 	}
 	// Rock on slopes: biplanar (the top plane and the steeper of the two side planes), 2 samples instead of 3.
 	if (v_weights.g > 0.02) {
 		vec3 tp = a * rock_tiling;
+		// Walls: projected from the side they face (with a proper tangent frame), the top from above.
 		bool side_x = abs(wn.x) > abs(wn.z);
-		vec2 side_uv = side_x ? tp.zy : tp.xy;
+		float sgx = wn.x < 0.0 ? -1.0 : 1.0;
+		float sgz = wn.z < 0.0 ? -1.0 : 1.0;
+		vec2 side_uv = side_x ? vec2(-sgx * tp.z, -tp.y) : vec2(sgz * tp.x, -tp.y);
+		vec3 side_t = side_x ? vec3(0.0, 0.0, -sgx) : vec3(sgz, 0.0, 0.0);
 		float side_w = pow(side_x ? abs(wn.x) : abs(wn.z), 4.0);
 		float top_w = pow(abs(wn.y), 4.0);
 		float sum_w = side_w + top_w + 1e-4;
@@ -212,8 +216,10 @@ void fragment() {
 		float wr = blend_edge(v_weights.g, nz.b, s);
 		col = mix(col, rc, wr);
 		if (detail > 0.0) {
-			vec3 tn = (texture(stone_normal, side_uv).rgb * side_w + texture(stone_normal, tp.xz).rgb * top_w) / sum_w * 2.0 - 1.0;
-			n_pert += vec3(tn.x, 0.0, tn.y) * rock_normal_strength * wr * detail;
+			vec2 ts = texture(stone_normal, side_uv).xy * 2.0 - 1.0;
+			vec2 tt = texture(stone_normal, tp.xz).xy * 2.0 - 1.0;
+			vec3 tn = (side_t * ts.x + vec3(0.0, 1.0, 0.0) * ts.y) * side_w + vec3(tt.x, 0.0, -tt.y) * top_w;
+			n_pert += tn / sum_w * rock_normal_strength * wr * detail;
 		}
 	}
 	// Snow on peaks, settling on the flatter parts.

@@ -787,6 +787,7 @@ static func fence(seed: = 51) -> ArrayMesh:
 		var tilt: = rng.randf_range(-0.03, 0.03)
 		var b: = Basis(Vector3.FORWARD, tilt)
 		_box(st, Vector3(1.5, y + tilt * 1.5, 0.08), Vector3(1.55, 0.05, 0.03), b, wood, wood.lightened(0.1))
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -803,6 +804,7 @@ static func fallen_log(seed: = 61) -> ArrayMesh:
 	_prism(st, Vector3(0.2, r * 0.85, 0.15), Vector3(2.0, r * 0.75, 0.05), r * 0.95, r * 0.85, 9, bark, cut)
 	# a broken branch stub
 	_prism(st, Vector3(-0.6, r * 1.4, 0.0), Vector3(-0.3, r * 2.6, -0.3), 0.07, 0.05, 5, bark, cut)
+	st.generate_tangents()
 	var m: = st.commit()
 	return _moss_top(m, Color(0.36, 0.56, 0.24))
 

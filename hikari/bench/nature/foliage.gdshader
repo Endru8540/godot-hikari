@@ -16,6 +16,10 @@ global uniform vec3 hikari_world_origin;
 
 group_uniforms texture_group;
 uniform sampler2D leaf_texture : filter_linear_mipmap_anisotropic, repeat_disable;  // data channels, linear
+// Each leaf's own relief (folded along the midrib, tip curling, petals cupped): added on top of the crown's normal,
+// so every leaf catches the light a little differently while the crown is still lit as one form.
+uniform sampler2D leaf_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform float leaf_normal_strength : hint_range(0.0, 1.5) = 0.55;
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.45;
 uniform float card_scale : hint_range(0.2, 3.0) = 1.0;
 
@@ -133,7 +137,22 @@ void fragment() {
 	float facing = abs(dot(card_n, normalize(VIEW)));
 	ALPHA = tex.a * mix(smoothstep(0.1, 0.36, facing), 1.0, v_core);
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
-	NORMAL = normalize((VIEW_MATRIX * vec4(v_nw, 0.0)).xyz);   // the crown's normal on both sides of the card
+	vec3 nv = normalize((VIEW_MATRIX * vec4(v_nw, 0.0)).xyz);   // the crown's normal on both sides of the card
+	if (leaf_normal_strength > 0.0 && v_core < 0.5) {
+		// tangent frame of the card from screen derivatives (the mesh has no tangents)
+		vec3 dp1 = dFdx(VERTEX);
+		vec3 dp2 = dFdy(VERTEX);
+		vec2 duv1 = dFdx(UV);
+		vec2 duv2 = dFdy(UV);
+		vec3 dp2perp = cross(dp2, card_n);
+		vec3 dp1perp = cross(card_n, dp1);
+		vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
+		vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
+		float inv = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+		vec2 tn = texture(leaf_normal, UV).xy * 2.0 - 1.0;
+		nv = normalize(nv + (t * tn.x - b * tn.y) * inv * leaf_normal_strength);   // image up = -v
+	}
+	NORMAL = nv;
 	if (capture_mode) {
 		ALBEDO = vec3(0.0);
 		EMISSION = col;

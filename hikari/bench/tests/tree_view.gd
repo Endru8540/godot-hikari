@@ -58,6 +58,14 @@ func _ready() -> void:
 		gm.roughness = 1.0
 		ground.material_override = gm
 		add_child(ground)
+	if OS.get_environment("TREE_NORMALS") == "0":
+		for key: String in nature.materials:
+			var m: ShaderMaterial = nature.materials[key]
+			for prm in ["leaf_normal_strength", "normal_strength", "rock_normal_strength", "dirt_normal_strength", "sand_normal_strength"]:
+				m.set_shader_parameter(prm, 0.0)
+	if sun and OS.get_environment("TREE_SUN") != "":
+		var f := OS.get_environment("TREE_SUN").split_floats(",")
+		sun.rotation_degrees = Vector3(f[0], f[1], 0)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -134,6 +142,12 @@ func _setup_shot() -> void:
 		"props":
 			cam.position = Vector3(-2, 2.3, 29.5)
 			cam.look_at(Vector3(-3, 1.0, 19))
+		"leaves":
+			cam.position = Vector3(-9 + 2.2, 4.6, 4.2)
+			cam.look_at(Vector3(-9, 5.6, 0))
+		"rockc":
+			cam.position = Vector3(-5, 1.6, 13.5)
+			cam.look_at(Vector3(-5, 1.2, 9))
 		"rocks":
 			cam.position = Vector3(-1, 3.2, 20)
 			cam.look_at(Vector3(-1, 2.0, 9))

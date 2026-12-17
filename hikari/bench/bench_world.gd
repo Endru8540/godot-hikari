@@ -344,7 +344,12 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 	return result
 
 
-## Small things: ferns, logs and mushrooms in forests, reeds at the water's edge, fences along some paths, ruins.
+## The world is untouched nature: nothing made by people (the fences and ruins below stay off).
+const MAN_MADE := false
+
+
+## Small things: ferns, logs and mushrooms in forests, reeds at the water's edge (fences along paths and ruin sites
+## only with MAN_MADE).
 func _scatter_props(result: Dictionary, rng: RandomNumberGenerator, seed_base: int, ox: float, oz: float, p_size: float) -> void:
 	rng.seed = seed_base + 7
 	for t in 26:
@@ -371,6 +376,8 @@ func _scatter_props(result: Dictionary, rng: RandomNumberGenerator, seed_base: i
 			result.mushroom.push_back([Vector3(x, h - 0.02, z), yaw, scale, random])
 		elif roll < f * 0.66 and slope < 0.4:
 			result.log.push_back([Vector3(x, h - 0.12, z), yaw, scale, random])
+	if not MAN_MADE:
+		return
 	# Fences: along stretches of the paths (where this patch noise allows), on the path's edge, along it.
 	rng.seed = seed_base + 9
 	for t in 14:

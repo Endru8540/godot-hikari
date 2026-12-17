@@ -44,6 +44,7 @@ func _init() -> void:
 		for key: String in leaves[kind]:
 			var value: Variant = leaves[kind][key]
 			m.set_shader_parameter(key, load(DIR + value) if value is String else value)
+		m.set_shader_parameter("leaf_normal", load(DIR + (leaves[kind].leaf_texture as String).replace(".png", "_n.png")))
 		materials["leaves_" + kind] = m
 	for kind in ["bark", "bark_conifer", "bark_bush"]:
 		var m := ShaderMaterial.new()
@@ -60,8 +61,8 @@ func _init() -> void:
 		m.set_shader_parameter("stone_albedo", load(DIR + "stone_albedo.png"))
 		m.set_shader_parameter("stone_normal", load(DIR + "stone_normal.png"))
 		m.set_shader_parameter("noise_map", noise)
-		m.set_shader_parameter("tiling", {"rock": 0.3, "cliff": 0.14, "pebble": 0.8}[kind])
-		m.set_shader_parameter("rock_light", Color(0.78, 0.74, 0.65) if kind == "cliff" else Color(0.7, 0.66, 0.58))
+		m.set_shader_parameter("tiling", {"rock": 0.16, "cliff": 0.1, "pebble": 0.45}[kind])
+		m.set_shader_parameter("rock_light", Color(0.72, 0.68, 0.6) if kind == "cliff" else Color(0.66, 0.62, 0.55))
 		m.set_shader_parameter("texture_contrast", 0.85)
 		m.set_shader_parameter("rock_dark", Color(0.5, 0.52, 0.58) if kind == "cliff" else Color(0.44, 0.47, 0.54))
 		m.set_shader_parameter("moss_amount", {"rock": 0.4, "cliff": 0.3, "pebble": 0.2}[kind])
@@ -77,6 +78,8 @@ func _init() -> void:
 		materials[kind] = m
 	materials.prop_wood.set_shader_parameter("detail_texture", load(DIR + "bark_albedo.png"))
 	materials.prop_wood.set_shader_parameter("detail_strength", 0.55)
+	materials.prop_wood.set_shader_parameter("detail_normal", load(DIR + "bark_normal.png"))
+	materials.prop_wood.set_shader_parameter("normal_strength", 0.8)
 	materials.prop_wood.set_shader_parameter("detail_tiling", Vector2(0.6, 1.2))
 	materials.prop_wood.set_shader_parameter("fade_end", 120.0)
 	materials.prop.set_shader_parameter("fade_end", 60.0)
@@ -86,6 +89,7 @@ func _init() -> void:
 	fern.shader = foliage
 	fern.set_shader_parameter("noise_map", noise)
 	fern.set_shader_parameter("leaf_texture", load(DIR + "leaf_spray_fir.png"))
+	fern.set_shader_parameter("leaf_normal", load(DIR + "leaf_spray_fir_n.png"))
 	fern.set_shader_parameter("leaf_dark", Color(0.1, 0.32, 0.18))
 	fern.set_shader_parameter("leaf_mid", Color(0.26, 0.52, 0.24))
 	fern.set_shader_parameter("leaf_light", Color(0.55, 0.76, 0.3))

@@ -50,6 +50,17 @@ def leaf_path(ctx, kind, L, W):
     ctx.close_path()
 
 
+def nrm_rgb(tx, ty, ang):
+    """Local surface tilt (x along the leaf, y across) -> normal map colour in image space (green = up)."""
+    ix = math.cos(ang) * tx - math.sin(ang) * ty
+    iy = math.sin(ang) * tx + math.cos(ang) * ty  # image y runs down
+    nz = math.sqrt(max(0.0, 1.0 - ix * ix - iy * iy))
+    return (0.5 + 0.5 * ix, 0.5 - 0.5 * iy, 0.5 + 0.5 * nz)
+
+
+NCTX = None  # normal map context, drawn alongside (same shapes, same order)
+
+
 def set_rgb(ctx, r, g, b):
     ctx.set_source_rgb(min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1))
 
@@ -78,6 +89,22 @@ def draw_leaf(ctx, rng, kind, x, y, ang, L, W):
     ctx.fill()
     ctx.restore()
     ctx.new_path()
+    if NCTX is not None:
+        # The leaf folded a little along its midrib (each half tilts toward it), its tip curling down.
+        fold = 0.42 if kind != "needle" else 0.3
+        for half in (1, -1):
+            NCTX.save()
+            NCTX.translate(x, y)
+            NCTX.rotate(ang)
+            leaf_path(NCTX, kind, L, W)
+            NCTX.clip()
+            NCTX.rectangle(-2, 0 if half > 0 else -W - 2, L + 4, W + 2)
+            g = cairo.LinearGradient(0, 0, L, 0)
+            g.add_color_stop_rgb(0.0, *nrm_rgb(-0.12, -fold * half, ang))
+            g.add_color_stop_rgb(1.0, *nrm_rgb(0.38, -fold * half * 0.7, ang))
+            NCTX.set_source(g)
+            NCTX.fill()
+            NCTX.restore()
     if kind != "needle":
         # midrib
         set_rgb(ctx, base - 0.2, gval, 0)
@@ -111,6 +138,23 @@ def draw_flower(ctx, rng, x, y, r):
         ctx.line_to(L, -W * 0.16)
         ctx.curve_to(L * 0.95, -W * 0.7, L * 0.3, -W * 0.75, 0, 0)
         ctx.close_path()
+        if NCTX is not None:
+            # petals cupped: their outer parts face in toward the flower's middle
+            NCTX.save()
+            NCTX.translate(x, y)
+            NCTX.rotate(a)
+            NCTX.move_to(0, 0)
+            NCTX.curve_to(L * 0.3, W * 0.75, L * 0.95, W * 0.7, L, W * 0.16)
+            NCTX.line_to(L * 0.86, 0)
+            NCTX.line_to(L, -W * 0.16)
+            NCTX.curve_to(L * 0.95, -W * 0.7, L * 0.3, -W * 0.75, 0, 0)
+            NCTX.close_path()
+            gn = cairo.LinearGradient(0, 0, L, 0)
+            gn.add_color_stop_rgb(0.0, *nrm_rgb(0.1, 0.0, a))
+            gn.add_color_stop_rgb(1.0, *nrm_rgb(-0.5, 0.0, a))
+            NCTX.set_source(gn)
+            NCTX.fill()
+            NCTX.restore()
         grad = cairo.LinearGradient(0, 0, L, 0)
         grad.add_color_stop_rgb(0.0, base - 0.25, gval, 0)
         grad.add_color_stop_rgb(0.6, base, gval, 0)
@@ -148,10 +192,16 @@ def twig(ctx, pts, w0, w1):
 
 def spray(kind, seed):
     """Round rosette of leaves on a short twig (fir: an elongated needle spray along the branch)."""
+    global NCTX
     rng = random.Random(seed)
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, S, S)
     ctx = cairo.Context(surf)
     ctx.set_antialias(cairo.ANTIALIAS_BEST)
+    nsurf = cairo.ImageSurface(cairo.FORMAT_RGB24, S, S)
+    NCTX = cairo.Context(nsurf)
+    NCTX.set_antialias(cairo.ANTIALIAS_BEST)
+    NCTX.set_source_rgb(0.5, 0.5, 1.0)
+    NCTX.paint()
     sizes = {"ovate": (92, 48), "round": (74, 58), "ginkgo": (84, 80), "needle": (84, 17), "blossom": (38, 0)}
     L0, W0 = sizes[kind]
     leaves = []  # (x, y, angle, L, W)
@@ -237,7 +287,10 @@ def spray(kind, seed):
     bgr = buf[..., :3] / np.maximum(a, 1e-4)  # unpremultiply
     rgb = bgr[..., ::-1]
     out = np.concatenate([rgb, a * 255.0], axis=-1)
-    return np.clip(out, 0, 255).astype(np.uint8)
+    nsurf.flush()
+    nb = np.frombuffer(nsurf.get_data(), np.uint8).reshape(S, S, 4)[..., :3].copy()  # BGR
+    NCTX = None
+    return np.clip(out, 0, 255).astype(np.uint8), nb
 
 
 def dilate(img):
@@ -269,6 +322,8 @@ KINDS = {
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     for name, (kind, seed) in KINDS.items():
-        img = dilate(spray(kind, seed))
+        img, nb = spray(kind, seed)
+        img = dilate(img)
         cv2.imwrite(f"{out}/{name}", cv2.cvtColor(img, cv2.COLOR_RGBA2BGRA))
+        cv2.imwrite(f"{out}/{name[:-4]}_n.png", nb)
         print(name, "coverage", round(float((img[..., 3] > 127).mean()), 3))

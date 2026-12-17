@@ -83,12 +83,19 @@ void fragment() {
 	vec3 bw = pow(abs(n), vec3(blend_sharpness));
 	bw /= (bw.x + bw.y + bw.z);
 	vec3 p = (v_world + hikari_world_origin) * tiling;
-	float a = texture(stone_albedo, p.zy).r * bw.x + texture(stone_albedo, p.xz).r * bw.y + texture(stone_albedo, p.xy).r * bw.z;
-	vec2 nx = texture(stone_normal, p.zy).xy * 2.0 - 1.0;
-	vec2 ny = texture(stone_normal, p.xz).xy * 2.0 - 1.0;
-	vec2 nz = texture(stone_normal, p.xy).xy * 2.0 - 1.0;
-	// whiteout-смешивание triplanar-нормалей в world-space
-	vec3 tn = vec3(0.0, nx.y, nx.x) * bw.x + vec3(ny.x, 0.0, ny.y) * bw.y + vec3(nz.x, nz.y, 0.0) * bw.z;
+	// Triplanar with a proper tangent frame per projection (texture right / up -> world, also on the faces that
+	// look along -X / -Y / -Z, so bumps are never lit as dents). Godot's UV v runs down the image: v = -up.
+	vec3 sg = vec3(n.x < 0.0 ? -1.0 : 1.0, n.y < 0.0 ? -1.0 : 1.0, n.z < 0.0 ? -1.0 : 1.0);
+	vec2 uvx = vec2(-sg.x * p.z, -p.y);
+	vec2 uvy = vec2(p.x, sg.y * p.z);
+	vec2 uvz = vec2(sg.z * p.x, -p.y);
+	float a = texture(stone_albedo, uvx).r * bw.x + texture(stone_albedo, uvy).r * bw.y + texture(stone_albedo, uvz).r * bw.z;
+	vec2 nx = texture(stone_normal, uvx).xy * 2.0 - 1.0;
+	vec2 ny = texture(stone_normal, uvy).xy * 2.0 - 1.0;
+	vec2 nz = texture(stone_normal, uvz).xy * 2.0 - 1.0;
+	vec3 tn = (vec3(0.0, 0.0, -sg.x) * nx.x + vec3(0.0, 1.0, 0.0) * nx.y) * bw.x
+		+ (vec3(1.0, 0.0, 0.0) * ny.x + vec3(0.0, 0.0, -sg.y) * ny.y) * bw.y
+		+ (vec3(sg.z, 0.0, 0.0) * nz.x + vec3(0.0, 1.0, 0.0) * nz.y) * bw.z;
 	vec3 wn = normalize(n + tn * normal_strength);
 
 	vec4 nzs = texture(noise_map, (v_world.xz + hikari_world_origin.xz) / patch_scale + v_world.y / (patch_scale * 3.0));

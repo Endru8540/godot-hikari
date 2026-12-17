@@ -11,6 +11,8 @@ global uniform vec3 hikari_world_origin;
 uniform sampler2D detail_texture : source_color, filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform float detail_strength : hint_range(0.0, 1.0) = 0.0;
 uniform vec2 detail_tiling = vec2(1.0, 1.0);
+uniform sampler2D detail_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform float normal_strength : hint_range(0.0, 2.0) = 0.0;
 uniform sampler2D noise_map : filter_linear_mipmap, repeat_enable, hint_default_black;
 
 uniform vec3 light_tint : source_color = vec3(1.0, 0.96, 0.88);
@@ -62,6 +64,10 @@ void fragment() {
 		col *= mix(1.0, 0.6 + g * 0.8, detail_strength);
 	}
 	ALBEDO = col;
+	if (normal_strength > 0.0) {
+		NORMAL_MAP = texture(detail_normal, UV * detail_tiling).rgb;
+		NORMAL_MAP_DEPTH = normal_strength;
+	}
 	ROUGHNESS = 1.0;
 }
 
