@@ -76,6 +76,9 @@ uniform float cloud_shadow_coverage : hint_range(0.0, 1.0) = 0.42;
 uniform vec2 cloud_shadow_speed = vec2(0.004, 0.0015);
 group_uniforms;
 
+uniform float tip_specular : hint_range(0.0, 2.0) = 0.35;
+uniform float tip_specular_power = 18.0;
+uniform vec3 tip_specular_color : source_color = vec3(1.0, 0.97, 0.8);
 varying float v_cloud;
 varying float v_t;
 varying float v_rand;
@@ -168,4 +171,10 @@ void light() {
 	float back = pow(clamp(-dot(VIEW, LIGHT), 0.0, 1.0), 2.0) * clamp(v_t, 0.0, 1.0) * clamp(v_t, 0.0, 1.0);
 	// Light shining through leaves: a sun effect (moonlight is too weak to glow through them).
 	DIFFUSE_LIGHT += LIGHT_COLOR / PI * smoothstep(0.35, 0.9, dot(LIGHT_COLOR, vec3(0.2126, 0.7152, 0.0722))) * translucency_color * back * translucency * lit;
+	// Sun glint on the tips (anime meadows: Blinn-Phong on the upper blade only, with the field normal so whole
+	// patches shimmer together rather than single blades sparkling).
+	vec3 half_vector = normalize(VIEW + LIGHT);
+	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	float glint = pow(clamp(dot(normalize(mix(NORMAL, up_view, 0.6)), half_vector), 0.0, 1.0), tip_specular_power);
+	DIFFUSE_LIGHT += LIGHT_COLOR * tip_specular_color * glint * tip_specular * v_t * v_t * lit * (0.6 + v_wave * 0.8);
 }

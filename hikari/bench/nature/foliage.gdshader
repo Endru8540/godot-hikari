@@ -27,7 +27,7 @@ uniform vec3 leaf_mid : source_color = vec3(0.24, 0.56, 0.30);
 uniform vec3 leaf_light : source_color = vec3(0.58, 0.80, 0.36);
 uniform float gradient_bias : hint_range(-1.0, 1.0) = 0.0;
 uniform float hue_variation : hint_range(0.0, 1.0) = 0.2;
-uniform float texture_detail : hint_range(0.0, 1.0) = 0.3;    // сколько тона берём из рисунка листьев
+uniform float texture_detail : hint_range(0.0, 1.0) = 0.15;    // сколько тона берём из рисунка листьев
 
 group_uniforms wind;
 uniform vec2 wind_direction = vec2(1.0, 0.3);
@@ -116,7 +116,7 @@ void fragment() {
 		discard;
 	}
 	// тон: верх и внешняя сторона светлее, рисунок листьев добавляет «мазки»
-	float g = clamp(0.4 + v_nw.y * 0.25 + COLOR.r * 0.2 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
+	float g = clamp(0.33 + v_nw.y * 0.42 + COLOR.r * 0.22 + (tex.r - 0.6) * texture_detail + gradient_bias, 0.0, 1.0);
 	vec3 col = g < 0.5 ? mix(leaf_dark, leaf_mid, g * 2.0) : mix(leaf_mid, leaf_light, g * 2.0 - 1.0);
 	col *= 1.0 + (v_inst - 0.5) * hue_variation + (COLOR.b - 0.5) * 0.04;
 	col *= 1.0 - ao_strength * COLOR.g * 0.5;
