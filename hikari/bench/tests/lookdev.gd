@@ -60,6 +60,9 @@ func _ready() -> void:
 	atmosphere.haze_distance = 3500.0
 	atmosphere.haze_floor = -80.0
 	add_child(atmosphere)
+	var para := HikariPara.new()
+	para.sun = sun
+	add_child(para)
 	var grade := HikariGrade.new()
 	grade.world_environment = we
 	atmosphere.grade = grade

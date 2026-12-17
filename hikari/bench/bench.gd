@@ -269,6 +269,9 @@ func _build_streamed_world() -> void:
 	grade_node.world_environment = world_env_node
 	atmosphere_node.grade = grade_node
 	add_child(grade_node)
+	var para := HikariPara.new()
+	para.sun = sun
+	add_child(para)
 	ProjectSettings.set_setting("rendering/hikari/post/vignette", 0.15)
 	# High-key anime exposure with a soft wide bloom (G-7: Genshin-like airy light; shadows stay lifted).
 	env.tonemap_exposure = 1.18
@@ -793,6 +796,9 @@ func _apply_stage(p_id: String) -> void:
 			ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/enabled", true)
 		"fx_post":
 			# Anime grade (warmer toward evening, driven by the time of day), light vignette and grain.
+			var para := HikariPara.new()
+			para.sun = sun
+			add_child(para)
 			var grade := HikariGrade.new()
 			add_child(grade)
 			grade_node = grade
