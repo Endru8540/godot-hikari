@@ -30,6 +30,26 @@ uniform bool use_custom_sun = false;
 uniform vec3 custom_sun_direction = vec3(0.0, 1.0, 0.0);
 uniform vec3 custom_sun_radiance = vec3(1.0);
 
+group_uniforms painted;
+// Painted anime sky (the model of the big anime open worlds): four colours, overhead and at the horizon, toward and away
+// from the sun, blended by height profiles, plus the sun's glow and disk. HikariAtmosphere keys them by the hour
+// (HikariSkyKeys). Off: the physical atmosphere above.
+uniform bool painted_sky = true;
+uniform vec3 up_sun_color = vec3(0.034, 0.26, 0.75); // Overhead, toward the sun.
+uniform vec3 up_sky_color = vec3(0.034, 0.26, 0.75); // Overhead, away from the sun.
+uniform vec3 down_sun_color = vec3(0.24, 0.61, 1.0); // At the horizon, toward the sun.
+uniform vec3 down_sky_color = vec3(0.24, 0.61, 1.0); // At the horizon, away from the sun.
+uniform float sun_gather = 0.3; // How tightly the "toward the sun" colours gather around it.
+uniform float horizon_range = 0.45; // Height (0 horizon, 1 zenith) up to which the horizon colours reach.
+uniform vec3 sun_glow_color = vec3(1.0, 0.85, 0.6);
+uniform float sun_glow_intensity = 1.0;
+uniform float sun_glow_range = 0.5; // Height the glow around the sun reaches.
+uniform float sun_disk_power = 1000.0;
+uniform vec3 sun_disk_color = vec3(1.0, 0.8, 0.6);
+uniform float sun_disk_intensity = 1.0;
+uniform vec3 painted_sun_light = vec3(1.0); // Light of the sun on clouds and far mountains.
+uniform float painted_exposure = 1.0;
+
 group_uniforms night;
 uniform float night_amount : hint_range(0.0, 1.0) = 0.0; // Set by HikariAtmosphere.
 uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
@@ -142,6 +162,32 @@ vec3 grade(vec3 c) {
 	return max(mix(vec3(luma), c, saturation), vec3(0.0));
 }
 
+// The painted sky for a direction (and the sun glow around the sun, without the disk).
+vec3 painted_sky_color(vec3 dir, vec3 sun_dir) {
+	float v_dot_sun = dot(sun_dir, dir);
+	float sun01 = clamp(v_dot_sun * 0.5 + 0.5, 0.0, 1.0);
+	float height = 1.0 - acos(clamp(dir.y, -1.0, 1.0)) / (PI * 0.5); // 1 up, 0 horizon, -1 down.
+	// Height profiles: the horizon colours fade out toward the zenith; the glow stays low and tight.
+	float horizon = 1.0 - smoothstep(0.0, 0.72, abs(height) / max(horizon_range, 1e-4));
+	float glow = 0.66 * exp(-12.5 * abs(height) / max(sun_glow_range, 1e-4));
+	float toward = max(0.0, mix(1.0, v_dot_sun, sun_gather));
+	toward = toward * toward * toward;
+	vec3 color = mix(mix(up_sky_color, up_sun_color, toward), mix(down_sky_color, down_sun_color, toward), horizon);
+	// The glow follows the sun around the sky; with the sun high it lights the whole horizon band.
+	float sun_high = smoothstep(0.0, 1.0, clamp((abs(sun_dir.y) - 0.2) * 10.0 / 3.0, 0.0, 1.0));
+	float near_sun = smoothstep(0.0, 1.0, (sun01 - 1.0) / 0.7 + 1.0);
+	color += glow * sun_glow_color * sun_glow_intensity * mix(near_sun, 1.0, sun_high);
+	return color * painted_exposure;
+}
+
+vec3 painted_sun_disk(vec3 dir, vec3 sun_dir) {
+	float v_dot_sun = dot(sun_dir, dir);
+	float sun01 = clamp(v_dot_sun * 0.5 + 0.5, 0.0, 1.0);
+	float sharp = abs(dir.y) * sun_disk_power;
+	float disk = dot(min(vec3(1.0), pow(vec3(sun01), sharp * vec3(1.0, 0.1, 0.01))), vec3(1.0, 0.12, 0.03));
+	return disk * sun_disk_intensity * sun_disk_color * smoothstep(0.0, 1.0, v_dot_sun) * painted_exposure;
+}
+
 // One range: the height of its ridge line around the horizon (0-1), smooth part only (for the light) or with the
 // small crags. az in turns; tiles at 1.
 float ridge_smooth(float az, float layer) {
@@ -203,16 +249,27 @@ void sky() {
 		float below = smoothstep(0.0, -0.25, dir.y);
 		dir.y = max(dir.y, 0.003);
 		dir = normalize(dir);
-		vec3 sky_color = atmosphere(dir, sun_dir, sun_radiance);
-		vec3 ground_lit = ground_color * sun_radiance * max(sun_dir.y, 0.0) * 0.004 + sky_color * 0.25;
-		vec3 night_sky = mix(night_horizon, night_zenith, sqrt(clamp(dir.y, 0.0, 1.0)));
-		night_sky += moon_color * 0.06 * pow(max(dot(dir, normalize(moon_direction)), 0.0), 8.0); // Glow around the moon.
-		COLOR = grade(mix(sky_color, ground_lit, below)) + mix(night_sky, night_horizon * 0.4, below) * night_amount;
+		if (painted_sky) {
+			// Painted sky; below the horizon a darker continuation of the horizon (the ground's bounce).
+			vec3 sky_color = painted_sky_color(dir, sun_dir);
+			COLOR = mix(sky_color, sky_color * vec3(0.45, 0.5, 0.42), below);
+			COLOR += moon_color * 0.06 * pow(max(dot(dir, normalize(moon_direction)), 0.0), 8.0) * night_amount;
+		} else {
+			vec3 sky_color = atmosphere(dir, sun_dir, sun_radiance);
+			vec3 ground_lit = ground_color * sun_radiance * max(sun_dir.y, 0.0) * 0.004 + sky_color * 0.25;
+			vec3 night_sky = mix(night_horizon, night_zenith, sqrt(clamp(dir.y, 0.0, 1.0)));
+			night_sky += moon_color * 0.06 * pow(max(dot(dir, normalize(moon_direction)), 0.0), 8.0); // Glow around the moon.
+			COLOR = grade(mix(sky_color, ground_lit, below)) + mix(night_sky, night_horizon * 0.4, below) * night_amount;
+		}
 	} else {
 		// The mobile renderer keeps the reflection cubemap at half luminance (10-bit range); undo that here.
 		COLOR = textureLod(RADIANCE, EYEDIR, 0.0).rgb * 2.0;
 		vec3 air_sun = exp(-extinction(densities(viewer_height) * vec3(RAYLEIGH_HEIGHT, MIE_HEIGHT, 0.0) / max(sun_dir.y + 0.05, 0.05)));
-		if (has_sun) {
+		if (painted_sky) {
+			if (EYEDIR.y > -0.02) {
+				COLOR += painted_sun_disk(EYEDIR, sun_dir);
+			}
+		} else if (has_sun) {
 			// Sun disk with a soft edge, dimmed by the air in front of it (reddens at sunset with the sky).
 			float angle = acos(clamp(dot(EYEDIR, sun_dir), -1.0, 1.0));
 			float disk = 1.0 - smoothstep(sun_disk_size * 0.7, sun_disk_size, angle);
@@ -239,6 +296,9 @@ void sky() {
 		// Sky light from above (blurred cubemap): the shade colour of clouds and mountains.
 		vec3 sky_light = textureLod(RADIANCE, vec3(0.0, 1.0, 0.0), 4.0).rgb * 2.0;
 		vec3 sun_light = sun_top * air_sun * cloud_sun_scale * smoothstep(-0.08, 0.05, sun_dir.y);
+		if (painted_sky) {
+			sun_light = painted_sun_light;
+		}
 		if (night_amount > 0.0 && sun_dir.y < 0.0) {
 			// At night the moon lights the clouds and the mountains.
 			sun_dir = normalize(moon_direction);
@@ -247,6 +307,10 @@ void sky() {
 		if (clouds_enabled) {
 			vec4 clouds = hikari_clouds(EYEDIR, sun_dir, sun_light, sky_light, hikari_sky_time);
 			COLOR = COLOR * (1.0 - clouds.a) + clouds.rgb;
+		}
+		if (sprite_count > 0) {
+			vec4 sprites = hikari_sprite_clouds(EYEDIR, sun_dir, hikari_sky_time);
+			COLOR = COLOR * (1.0 - sprites.a) + sprites.rgb;
 		}
 		if (mountains_enabled && EYEDIR.y < mountain_height * 1.2) {
 			COLOR = far_mountains(EYEDIR, COLOR, sun_dir, sun_light, sky_light);

@@ -72,6 +72,13 @@ const MIE_HEIGHT := 1200.0
 ## Moonlight at night (the sun's light takes the moon's place, opposite the sun): strength and colour.
 @export var moon_energy := 0.4
 @export var moon_color := Color(0.62, 0.72, 1.0)
+## Painted anime sky (HikariSkyKeys by the hour) instead of the physical atmosphere.
+@export var painted_sky := true:
+	set(value):
+		painted_sky = value
+		apply()
+## Brightness of the painted sky (its keys are linear colours for an anime tonemapper).
+@export_range(0.0, 4.0) var painted_exposure := 1.0
 ## Clouds of the kit sky: how fast they drift (1 = default), and coverage (0: clear, 1: overcast).
 @export_range(0.0, 10.0) var cloud_speed := 1.0
 @export_range(0.0, 1.0) var cloud_coverage := 0.6:
@@ -81,8 +88,15 @@ const MIE_HEIGHT := 1200.0
 
 const SKY_TIME_UNIFORM := &"hikari_sky_time"
 const CLOUD_TEXTURE := "res://hikari_toon/hikari_clouds.png"
+const CLOUD_ATLAS := "res://hikari_toon/hikari_cloud_atlas.png"
+## Painted cumulus standing around the horizon (sprite clouds from hikari_cloud_atlas.png); 0 turns them off.
+@export_range(0, 24) var cloud_sprites := 24
+@export var cloud_seed := 7
 
 var _clock := -1.0
+## The painted sky's keys for the current hour (HikariSkyKeys.at), for HikariClouds.
+var painted_keys := {}
+signal painted_sky_changed
 var _sky_time := 0.0
 static var _globals_ready := false
 
@@ -132,6 +146,64 @@ func sun_direction_at(p_time: float) -> Vector3:
 	var south := up.cross(east).normalized()
 	var dir := -east * sin(hour_angle) + (up * sin(max_elevation) + south * cos(max_elevation)) * cos(hour_angle)
 	return dir.normalized()
+
+
+## The painted sky's keyed colours for the current hour, to the sky material (and HikariClouds through the
+## "hikari_painted_sky" group's materials).
+## Lays the sprite clouds around the horizon: big towers here and there, medium ones between, long flat ones low
+## down; from the horizon up (the shader draws later ones over earlier ones), so higher, nearer clouds cover lower ones.
+func _layout_sprites(p_material: ShaderMaterial) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = cloud_seed
+	var list := []
+	for i in cloud_sprites:
+		var flat := i % 4 == 3
+		var cell := (6 + rng.randi() % 2) if flat else rng.randi() % 6
+		var base := rng.randf_range(-0.03, 0.0) if flat else rng.randf_range(-0.02, 0.1)
+		var size := rng.randf_range(0.9, 1.6) * (1.0 + base * 6.0) # Higher ones are nearer: bigger.
+		var half_width := 0.045 * size * (1.6 if flat else 1.0)
+		var height := 0.18 * size * (0.55 if flat else 1.0)
+		list.push_back([Vector4(rng.randf(), base, half_width, height),
+				Vector4(cell, rng.randf_range(0.02, 0.05), 1.0 if rng.randf() < 0.5 else -1.0, rng.randf_range(0.6, 1.4) * 0.00004)])
+	list.sort_custom(func(a, b): return a[0].y < b[0].y)
+	var place := PackedVector4Array()
+	var info := PackedVector4Array()
+	for entry in list:
+		place.push_back(entry[0])
+		info.push_back(entry[1])
+	p_material.set_shader_parameter("sprite_place", place)
+	p_material.set_shader_parameter("sprite_info", info)
+
+
+func _apply_painted_sky(p_material: ShaderMaterial) -> void:
+	var keys := HikariSkyKeys.at(time_of_day)
+	painted_keys = keys
+	var map := {
+		"up_sun_color": "upPartSunColor", "up_sky_color": "upPartSkyColor",
+		"down_sun_color": "downPartSunColor", "down_sky_color": "downPartSkyColor",
+		"sun_gather": "mainColorSunGatherFactor", "horizon_range": "IrradianceMapR_maxAngleRange",
+		"sun_glow_color": "SunAdditionColor", "sun_glow_intensity": "SunAdditionIntensity",
+		"sun_glow_range": "IrradianceMapG_maxAngleRange", "sun_disk_power": "sun_disk_power",
+		"sun_disk_color": "sun_color", "sun_disk_intensity": "sun_color_intensity",
+	}
+	for uniform in map:
+		var v = keys[map[uniform]]
+		p_material.set_shader_parameter(uniform, Vector3(v.r, v.g, v.b) if v is Color else v)
+	var cloud_map := {
+		"cloud_bright_center": "CloudColor_Bright_Center", "cloud_bright_around": "CloudColor_Bright_Around",
+		"cloud_dark_center": "CloudColor_Dark_Center", "cloud_dark_around": "CloudColor_Dark_Around",
+		"cloud_sun_damping": "LDotV_damping_factor_cloud", "cloud_transmission": "SunTransmission",
+		"cloud_transmission_start": "TransmissionLDotVStartAt", "cloud_transmission_color": "sun_color",
+		"cloud_shine_color": "sun_shine_color", "cloud_shine_intensity": "sun_color_intensity",
+		"cloud_more_bright": "CloudMoreBright",
+	}
+	for uniform in cloud_map:
+		var v = keys[cloud_map[uniform]]
+		p_material.set_shader_parameter(uniform, Vector3(v.r, v.g, v.b) if v is Color else v)
+	var shine: Color = keys["sun_shine_color"]
+	p_material.set_shader_parameter("painted_sun_light", Vector3(shine.r, shine.g, shine.b))
+	p_material.set_shader_parameter("painted_exposure", painted_exposure)
+	painted_sky_changed.emit()
 
 
 func apply() -> void:
@@ -197,3 +269,11 @@ func apply() -> void:
 			if sky_material.get_shader_parameter("cloud_noise") == null and ResourceLoader.exists(CLOUD_TEXTURE):
 				sky_material.set_shader_parameter("cloud_noise", load(CLOUD_TEXTURE))
 			sky_material.set_shader_parameter("cloud_coverage", cloud_coverage)
+			if cloud_sprites > 0 and sky_material.get_shader_parameter("cloud_atlas") == null and ResourceLoader.exists(CLOUD_ATLAS):
+				sky_material.set_shader_parameter("cloud_atlas", load(CLOUD_ATLAS))
+				_layout_sprites(sky_material)
+			sky_material.set_shader_parameter("sprite_count", cloud_sprites)
+			sky_material.set_shader_parameter("clouds_enabled", cloud_sprites == 0)
+			if painted_sky:
+				_apply_painted_sky(sky_material)
+			sky_material.set_shader_parameter("painted_sky", painted_sky)

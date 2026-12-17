@@ -2,7 +2,7 @@ extends Node3D
 # Sky check: clouds and far mountains at a few times of day, looking away from and toward the sun.
 # Saves /tmp/sky_<time>_<dir>.png. Run: godot --path hikari/bench res://tests/sky_check.tscn
 
-const ALL_SHOTS := [[10.0, "away"], [10.0, "sun"], [13.0, "up"], [17.4, "sun"], [17.4, "away"], [6.6, "sun"]]
+const ALL_SHOTS := [[10.0, "away"], [10.0, "sun"], [13.0, "up"], [17.4, "sun"], [17.4, "away"], [6.6, "sun"], [21.0, "away"], [18.2, "sun"]]
 var SHOTS := ALL_SHOTS.slice(0, int(OS.get_environment("SKY_SHOTS"))) if OS.get_environment("SKY_SHOTS") != "" else ALL_SHOTS
 var atmosphere: HikariAtmosphere
 var cam: Camera3D
