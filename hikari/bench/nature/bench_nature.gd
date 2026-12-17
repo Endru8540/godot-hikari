@@ -68,11 +68,54 @@ func _init() -> void:
 		m.set_shader_parameter("moss_color", Color(0.3, 0.5, 0.22))
 		m.set_shader_parameter("moss_light", Color(0.46, 0.62, 0.27))
 		materials[kind] = m
+	# Props: wood (fences, logs), mushrooms, reeds; ferns; ruins of old stone.
+	var prop: Shader = load(DIR + "prop.gdshader")
+	for kind in ["prop", "prop_wood", "prop_reeds"]:
+		var m := ShaderMaterial.new()
+		m.shader = prop
+		m.set_shader_parameter("noise_map", noise)
+		materials[kind] = m
+	materials.prop_wood.set_shader_parameter("detail_texture", load(DIR + "bark_albedo.png"))
+	materials.prop_wood.set_shader_parameter("detail_strength", 0.55)
+	materials.prop_wood.set_shader_parameter("detail_tiling", Vector2(0.6, 1.2))
+	materials.prop_wood.set_shader_parameter("fade_end", 120.0)
+	materials.prop.set_shader_parameter("fade_end", 60.0)
+	materials.prop_reeds.set_shader_parameter("sway_strength", 0.12)
+	materials.prop_reeds.set_shader_parameter("fade_end", 80.0)
+	var fern := ShaderMaterial.new()
+	fern.shader = foliage
+	fern.set_shader_parameter("noise_map", noise)
+	fern.set_shader_parameter("leaf_texture", load(DIR + "leaf_spray_fir.png"))
+	fern.set_shader_parameter("leaf_dark", Color(0.1, 0.32, 0.18))
+	fern.set_shader_parameter("leaf_mid", Color(0.26, 0.52, 0.24))
+	fern.set_shader_parameter("leaf_light", Color(0.55, 0.76, 0.3))
+	fern.set_shader_parameter("twig_color", Color(0.24, 0.4, 0.16))
+	fern.set_shader_parameter("tree_height", 1.0)
+	fern.set_shader_parameter("sway_strength", 0.03)
+	fern.set_shader_parameter("lod_end", 55.0)
+	fern.set_shader_parameter("subsurface_strength", 0.8)
+	materials["leaves_fern"] = fern
+	var ruin := ShaderMaterial.new()
+	ruin.shader = rock
+	ruin.set_shader_parameter("stone_albedo", load(DIR + "stone_albedo.png"))
+	ruin.set_shader_parameter("stone_normal", load(DIR + "stone_normal.png"))
+	ruin.set_shader_parameter("noise_map", noise)
+	ruin.set_shader_parameter("tiling", 0.45)
+	ruin.set_shader_parameter("rock_light", Color(0.84, 0.8, 0.72))
+	ruin.set_shader_parameter("rock_dark", Color(0.56, 0.57, 0.62))
+	ruin.set_shader_parameter("texture_contrast", 0.75)
+	ruin.set_shader_parameter("moss_amount", 0.42)
+	ruin.set_shader_parameter("moss_color", Color(0.3, 0.5, 0.22))
+	ruin.set_shader_parameter("moss_light", Color(0.46, 0.62, 0.27))
+	materials["ruin"] = ruin
 	var terrain := ShaderMaterial.new()
 	terrain.shader = load(DIR + "terrain.gdshader")
 	for key in ["grass_strokes", "dirt_albedo", "ground_normal", "sand_albedo", "stone_albedo", "stone_normal"]:
 		terrain.set_shader_parameter(key, load(DIR + key + ".png"))
 	terrain.set_shader_parameter("noise_map", noise)
+	terrain.set_shader_parameter("rock_tiling", 0.12)
+	terrain.set_shader_parameter("rock_color", Color(0.74, 0.7, 0.62))
+	terrain.set_shader_parameter("rock_dark", Color(0.48, 0.5, 0.56))
 	materials["terrain"] = terrain
 
 	meshes["broadleaf"] = _with(MeshFactory.broadleaf(0), ["bark", "leaves_broadleaf"])
@@ -85,6 +128,15 @@ func _init() -> void:
 	meshes["pebble"] = _with(MeshFactory.rock(0, 9, "pebble"), ["pebble"])
 	meshes["pillar"] = _with(MeshFactory.rock(0, 29, "pillar"), ["cliff"])
 	pillar_top = (meshes["pillar"] as ArrayMesh).get_aabb().end.y
+	meshes["fence"] = _with(MeshFactory.fence(), ["prop_wood"])
+	meshes["log"] = _with(MeshFactory.fallen_log(), ["prop_wood"])
+	meshes["mushroom"] = _with(MeshFactory.mushrooms(), ["prop"])
+	meshes["reeds"] = _with(MeshFactory.reeds(), ["prop_reeds"])
+	meshes["fern"] = _with(MeshFactory.fern(), ["leaves_fern"])
+	for kind in ["column", "arch", "wall"]:
+		meshes["ruin_" + kind] = _with(MeshFactory.ruin(kind, 101 + kind.length()), ["ruin"])
+		rock_shapes["ruin_" + kind] = (meshes["ruin_" + kind] as ArrayMesh).create_trimesh_shape()
+	rock_shapes["log"] = (meshes["log"] as ArrayMesh).create_convex_shape(true, true)
 	for kind: String in TREE_KINDS:
 		var size: Vector2 = IMPOSTOR_SIZE[kind]
 		impostor_meshes[kind] = MeshFactory.impostor_quad(size.x, size.y)
@@ -160,6 +212,11 @@ func add_full(p_root: Node3D, p_objects: Dictionary, p_origin: Vector3, r_collid
 			p_root.add_child(shadow)
 		elif kind == "bush":
 			near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # Small, and all leaf cards.
+		elif kind in ["fern", "reeds", "mushroom"]:
+			near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # Small ground cover.
+			near.visibility_range_end = 90.0
+		elif kind in ["fence", "log"]:
+			near.visibility_range_end = 140.0
 		p_root.add_child(near)
 		for o: Array in list:
 			var at: Vector3 = (o[0] as Vector3) - p_origin

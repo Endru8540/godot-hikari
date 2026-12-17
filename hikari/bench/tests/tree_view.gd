@@ -80,6 +80,17 @@ func _ready() -> void:
 			ri.scale = Vector3.ONE * (2.0 if kind == "cliff" else 1.0)
 			add_child(ri)
 			rx += 5.0
+	if mode == "view":
+		var items := [["ruin_column", Vector3(-12, 0, 16), 0.3], ["ruin_arch", Vector3(-6, 0, 18), 0.2], ["ruin_wall", Vector3(1, 0, 17), -0.3],
+			["fence", Vector3(5, 0, 21), 0.0], ["fence", Vector3(8.1, 0, 21), 0.0], ["log", Vector3(-3, 0, 22.5), 0.4],
+			["mushroom", Vector3(-0.5, 0, 23.5), 0.0], ["reeds", Vector3(-8, 0, 22.5), 0.0], ["reeds", Vector3(-9, 0, 23.2), 1.0],
+			["fern", Vector3(1.5, 0, 23), 0.0], ["fern", Vector3(-5.5, 0, 23.8), 1.3]]
+		for it: Array in items:
+			var pi := MeshInstance3D.new()
+			pi.mesh = nature.meshes[it[0]]
+			pi.position = it[1]
+			pi.rotation.y = it[2]
+			add_child(pi)
 	cam = Camera3D.new()
 	add_child(cam)
 	if mode == "bake":
@@ -120,6 +131,9 @@ func _setup_shot() -> void:
 		"top":
 			cam.position = Vector3(10, 16, 22)
 			cam.look_at(Vector3(-2, 4, 0))
+		"props":
+			cam.position = Vector3(-2, 2.3, 29.5)
+			cam.look_at(Vector3(-3, 1.0, 19))
 		"rocks":
 			cam.position = Vector3(-1, 3.2, 20)
 			cam.look_at(Vector3(-1, 2.0, 9))

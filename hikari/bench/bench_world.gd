@@ -25,6 +25,7 @@ var _macro := FastNoiseLite.new()
 var _river := FastNoiseLite.new()
 var _terrace := FastNoiseLite.new()
 var _karst := FastNoiseLite.new()
+var _ruins := FastNoiseLite.new()
 
 
 func _init() -> void:
@@ -79,6 +80,11 @@ func _init() -> void:
 	_karst.frequency = 1.0 / 1300.0
 	_karst.fractal_type = FastNoiseLite.FRACTAL_NONE
 	_karst.seed = 113
+	# Ruins: old stone sites here and there (columns in a ring, an arch, broken walls).
+	_ruins.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_ruins.frequency = 1.0 / 700.0
+	_ruins.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_ruins.seed = 127
 	nature = BenchNature.new()
 
 
@@ -263,7 +269,8 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 	var seed_base := hash(Vector2i(p_chunk.x * 7919, p_chunk.y * 104729))
 	var ox := p_chunk.x * p_size
 	var oz := p_chunk.y * p_size
-	var result := {"broadleaf": [], "conifer": [], "blossom": [], "autumn": [], "bush": [], "boulder": [], "cliff": [], "pebble": [], "pillar": []}
+	var result := {"broadleaf": [], "conifer": [], "blossom": [], "autumn": [], "bush": [], "boulder": [], "cliff": [], "pebble": [], "pillar": [], "fence": [], "log": [],
+		"mushroom": [], "reeds": [], "fern": [], "ruin_column": [], "ruin_arch": [], "ruin_wall": []}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_base
 	for t in TREE_CANDIDATES:
@@ -333,7 +340,85 @@ func chunk_objects(p_chunk: Vector2i, p_size: float, p_small := true) -> Diction
 			result.boulder.push_back([Vector3(x, h - 0.25, z), yaw, scale, random])
 		elif roll < 0.17:
 			result.pebble.push_back([Vector3(x, h - 0.05, z), yaw, scale * 0.5, random])
+	_scatter_props(result, rng, seed_base, ox, oz, p_size)
 	return result
+
+
+## Small things: ferns, logs and mushrooms in forests, reeds at the water's edge, fences along some paths, ruins.
+func _scatter_props(result: Dictionary, rng: RandomNumberGenerator, seed_base: int, ox: float, oz: float, p_size: float) -> void:
+	rng.seed = seed_base + 7
+	for t in 26:
+		var x := ox + rng.randf() * p_size
+		var z := oz + rng.randf() * p_size
+		var roll := rng.randf()
+		var yaw := rng.randf() * TAU
+		var scale := rng.randf_range(0.75, 1.3)
+		var random := rng.randf()
+		var h := height_at(x, z)
+		if h < WATER_LEVEL - 0.7 or h > SNOW_HEIGHT - 20.0:
+			continue
+		var slope := absf(height_at(x + 1.0, z) - h) + absf(height_at(x, z + 1.0) - h)
+		if slope > 0.8 or path_at(x, z, h) > 0.15:
+			continue
+		if h < WATER_LEVEL + 0.7:
+			if roll < 0.75:
+				result.reeds.push_back([Vector3(x, h - 0.1, z), yaw, scale, random])
+			continue
+		var f := forest_at(x, z, h)
+		if roll < f * 0.55:
+			result.fern.push_back([Vector3(x, h - 0.05, z), yaw, scale, random])
+		elif roll < f * 0.62:
+			result.mushroom.push_back([Vector3(x, h - 0.02, z), yaw, scale, random])
+		elif roll < f * 0.66 and slope < 0.4:
+			result.log.push_back([Vector3(x, h - 0.12, z), yaw, scale, random])
+	# Fences: along stretches of the paths (where this patch noise allows), on the path's edge, along it.
+	rng.seed = seed_base + 9
+	for t in 14:
+		var x := ox + rng.randf() * p_size
+		var z := oz + rng.randf() * p_size
+		var random := rng.randf()
+		var h := height_at(x, z)
+		var p := path_at(x, z, h)
+		if p < 0.12 or p > 0.6 or _grove.get_noise_2d(x * 0.7 - 300.0, z * 0.7) < 0.1 or h < WATER_LEVEL + 1.0:
+			continue
+		var gx := _paths.get_noise_2d(x + 1.0, z) - _paths.get_noise_2d(x - 1.0, z)
+		var gz := _paths.get_noise_2d(x, z + 1.0) - _paths.get_noise_2d(x, z - 1.0)
+		var g := Vector2(gx, gz).normalized()
+		# step out to the side of the path the point is on, a little beyond the edge
+		var sgn := signf(_paths.get_noise_2d(x, z))
+		var px := x + g.x * sgn * 1.2
+		var pz := z + g.y * sgn * 1.2
+		var tangent := Vector2(-g.y, g.x)
+		result.fence.push_back([Vector3(px, height_at(px, pz) - 0.05, pz), atan2(-tangent.y, tangent.x), 1.0, random])
+	# Ruins: one site in the chunk where the ruin noise is high and the ground is flat and dry.
+	var cx := ox + p_size * 0.5
+	var cz := oz + p_size * 0.5
+	if _ruins.get_noise_2d(cx, cz) > 0.45:
+		rng.seed = seed_base + 11
+		var sx := cx + rng.randf_range(-12.0, 12.0)
+		var sz := cz + rng.randf_range(-12.0, 12.0)
+		var radius := rng.randf_range(5.0, 8.0)
+		var n := rng.randi_range(5, 8)
+		var rot := rng.randf() * TAU
+		for k in n:
+			if rng.randf() < 0.3:
+				continue   # a column long gone
+			var a := rot + TAU * k / n
+			_ruin_piece(result, "ruin_column", sx + cos(a) * radius, sz + sin(a) * radius, rng.randf() * TAU, rng)
+		_ruin_piece(result, "ruin_arch", sx, sz, rot + PI * 0.5, rng)
+		for k in rng.randi_range(1, 2):
+			var a := rot + rng.randf_range(0.5, 2.5) * (1.0 if k == 0 else -1.0)
+			_ruin_piece(result, "ruin_wall", sx + cos(a) * (radius + 3.0), sz + sin(a) * (radius + 3.0), a + PI * 0.5, rng)
+
+
+func _ruin_piece(result: Dictionary, kind: String, x: float, z: float, yaw: float, rng: RandomNumberGenerator) -> void:
+	var h := height_at(x, z)
+	if h < WATER_LEVEL + 1.0 or path_at(x, z, h) > 0.2:
+		return
+	var slope := absf(height_at(x + 2.0, z) - h) + absf(height_at(x, z + 2.0) - h)
+	if slope > 1.2:
+		return
+	result[kind].push_back([Vector3(x, h - 0.25 - slope * 0.3, z), yaw, rng.randf_range(0.9, 1.15), rng.randf()])
 
 
 # --- Nodes ----------------------------------------------------------------------------------------------------

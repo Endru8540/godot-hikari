@@ -687,3 +687,278 @@ static func terrain_grid(size: float, n: int) -> ArrayMesh:
 	var m: = ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return m
+
+
+# --- Props and ruins ---------------------------------------------------------------------------------------------
+
+## A quad a, b, c, d counter-clockwise seen from outside (along n), as two front-facing triangles.
+static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color,
+		uv0: = Vector2(0, 0), uv1: = Vector2(1, 1)) -> void:
+	var pts: = [a, b, c, d]
+	var uvs: = [uv0, Vector2(uv1.x, uv0.y), uv1, Vector2(uv0.x, uv1.y)]
+	for idx in [0, 2, 1, 0, 3, 2]:
+		st.set_normal(n)
+		st.set_color(col)
+		st.set_uv(uvs[idx])
+		st.add_vertex(pts[idx])
+
+
+## A box (centre, half size, basis), flat faces; UV along the box's longest side in metres (wood grain).
+static func _box(st: SurfaceTool, c: Vector3, h: Vector3, b: Basis, col: Color, top_col: = Color(0, 0, 0, -1.0)) -> void:
+	var axes: = [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]
+	for ax: Vector3 in axes:
+		var n: = b * ax
+		var e: = absf(ax.x) * h.x + absf(ax.y) * h.y + absf(ax.z) * h.z
+		var u_ax: Vector3 = Vector3.UP if absf(ax.y) < 0.5 else Vector3.RIGHT
+		var v_ax: = ax.cross(u_ax)   # u x v = ax -> CCW about the normal
+		u_ax = v_ax.cross(ax)
+		var eu: = absf(u_ax.x) * h.x + absf(u_ax.y) * h.y + absf(u_ax.z) * h.z
+		var ev: = absf(v_ax.x) * h.x + absf(v_ax.y) * h.y + absf(v_ax.z) * h.z
+		var u: = b * u_ax * eu
+		var v: = b * v_ax * ev
+		var fc: = c + n * e
+		var fcol: = top_col if (ax == Vector3.UP and top_col.a >= 0.0) else col
+		_quad(st, fc - u - v, fc + u - v, fc + u + v, fc - u + v, n, fcol, Vector2.ZERO, Vector2(eu * 2.0, ev * 2.0))
+
+
+## A prism along `axis` from p0 to p1 (radius r0 -> r1, `sides` sides), with caps. COLOR.a: sway weight 0 at p0 .. 1.
+static func _prism(st: SurfaceTool, p0: Vector3, p1: Vector3, r0: float, r1: float, sides: int, col: Color,
+		cap_col: Color, sway: = false, top_jag: = PackedFloat32Array()) -> void:
+	var ax: = (p1 - p0).normalized()
+	var t1: = ax.cross(Vector3.UP if absf(ax.y) < 0.9 else Vector3.RIGHT).normalized()
+	var t2: = ax.cross(t1)
+	var length: = p0.distance_to(p1)
+	var ring0: = []
+	var ring1: = []
+	for k in sides:
+		var a: = TAU * k / sides
+		var d: = t1 * cos(a) + t2 * sin(a)
+		ring0.append(p0 + d * r0)
+		var jag: = top_jag[k] if top_jag.size() == sides else 0.0
+		ring1.append(p1 + d * r1 + ax * jag)
+	var c0: = col
+	var c1: = Color(col.r, col.g, col.b, 1.0 if sway else col.a)
+	c0.a = 0.0 if sway else col.a
+	for k in sides:
+		var k2: = (k + 1) % sides
+		var a0: Vector3 = ring0[k]
+		var b0: Vector3 = ring0[k2]
+		var a1: Vector3 = ring1[k]
+		var b1: Vector3 = ring1[k2]
+		var n: = ((a0 + b0) * 0.5 - p0 - ax * ((a0 + b0) * 0.5 - p0).dot(ax)).normalized()
+		var u0: = float(k) / sides * TAU * r0
+		var u1: = float(k + 1) / sides * TAU * r0
+		# order a0, b0, b1, a1 is counter-clockwise seen from outside when (b0 - a0) x (a1 - a0) points out
+		var quad: = [[a0, Vector2(u0, 0), c0], [b0, Vector2(u1, 0), c0], [b1, Vector2(u1, length), c1], [a1, Vector2(u0, length), c1]]
+		if (b0 - a0).cross(a1 - a0).dot(n) < 0.0:
+			quad = [quad[0], quad[3], quad[2], quad[1]]
+		for idx in [0, 2, 1, 0, 3, 2]:
+			st.set_normal(n)
+			st.set_color(quad[idx][2])
+			st.set_uv(quad[idx][1])
+			st.add_vertex(quad[idx][0])
+	for cap in 2:
+		var ring: Array = ring0 if cap == 0 else ring1
+		var cc: Vector3 = p0 if cap == 0 else p1 + ax * (0.0 if top_jag.is_empty() else top_jag[0] * 0.3)
+		var n: = -ax if cap == 0 else ax
+		for k in sides:
+			var a: Vector3 = ring[k]
+			var b: Vector3 = ring[(k + 1) % sides]
+			var tri: = [cc, a, b]
+			if (a - cc).cross(b - cc).dot(n) > 0.0:
+				tri = [cc, b, a]
+			for p: Vector3 in tri:
+				st.set_normal(n)
+				st.set_color(Color(cap_col.r, cap_col.g, cap_col.b, c1.a if cap == 1 else c0.a))
+				st.set_uv(Vector2((p - cc).dot(t1), (p - cc).dot(t2)))
+				st.add_vertex(p)
+
+
+## A wooden fence segment along +x (3 m): one post at x = 0 and two rails to the next post.
+static func fence(seed: = 51) -> ArrayMesh:
+	var rng: = RandomNumberGenerator.new()
+	rng.seed = seed
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wood: = Color(0.56, 0.42, 0.3)
+	var cut: = Color(0.74, 0.6, 0.44)
+	_box(st, Vector3(0, 0.55, 0), Vector3(0.07, 0.6, 0.07), Basis(Vector3.UP, rng.randf_range(-0.2, 0.2)), wood.darkened(0.08), cut)
+	for y in [0.42, 0.85]:
+		var tilt: = rng.randf_range(-0.03, 0.03)
+		var b: = Basis(Vector3.FORWARD, tilt)
+		_box(st, Vector3(1.5, y + tilt * 1.5, 0.08), Vector3(1.55, 0.05, 0.03), b, wood, wood.lightened(0.1))
+	return st.commit()
+
+
+## A fallen log along +x (about 4 m), moss on its top, light cut ends.
+static func fallen_log(seed: = 61) -> ArrayMesh:
+	var rng: = RandomNumberGenerator.new()
+	rng.seed = seed
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark: = Color(0.42, 0.33, 0.27)
+	var cut: = Color(0.82, 0.68, 0.5)
+	var r: = rng.randf_range(0.26, 0.34)
+	_prism(st, Vector3(-2.0, r * 0.8, 0), Vector3(0.2, r * 0.85, 0.15), r, r * 0.95, 9, bark, cut)
+	_prism(st, Vector3(0.2, r * 0.85, 0.15), Vector3(2.0, r * 0.75, 0.05), r * 0.95, r * 0.85, 9, bark, cut)
+	# a broken branch stub
+	_prism(st, Vector3(-0.6, r * 1.4, 0.0), Vector3(-0.3, r * 2.6, -0.3), 0.07, 0.05, 5, bark, cut)
+	var m: = st.commit()
+	return _moss_top(m, Color(0.36, 0.56, 0.24))
+
+
+## Mossy top: vertex colours of upward faces mixed toward `moss`.
+static func _moss_top(m: ArrayMesh, moss: Color) -> ArrayMesh:
+	var arrays: = m.surface_get_arrays(0)
+	var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var c: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	for i in c.size():
+		var k: = smoothstep(0.45, 0.8, n[i].y)
+		var a: = c[i].a
+		c[i] = c[i].lerp(moss, k * 0.85)
+		c[i].a = a
+	arrays[Mesh.ARRAY_COLOR] = c
+	var out: = ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
+
+
+## A little cluster of mushrooms (red or brown caps, cream stems).
+static func mushrooms(seed: = 71) -> ArrayMesh:
+	var rng: = RandomNumberGenerator.new()
+	rng.seed = seed
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stem: = Color(0.93, 0.88, 0.76)
+	var caps: = [Color(0.86, 0.26, 0.2), Color(0.72, 0.48, 0.3), Color(0.94, 0.62, 0.3)]
+	var cap: Color = caps[rng.randi() % caps.size()]
+	for k in rng.randi_range(3, 6):
+		var a: = rng.randf() * TAU
+		var d: = rng.randf_range(0.0, 0.45)
+		var base: = Vector3(cos(a) * d, 0.0, sin(a) * d)
+		var h: = rng.randf_range(0.18, 0.42)
+		var lean: = Vector3(rng.randfn() * 0.03, 0, rng.randfn() * 0.03)
+		_prism(st, base, base + Vector3(0, h, 0) + lean, 0.04, 0.03, 6, stem, stem)
+		var cr: = h * rng.randf_range(0.45, 0.7)
+		# cap: a low cone (flat underside, the gills darker)
+		_prism(st, base + Vector3(0, h, 0) + lean, base + Vector3(0, h + cr * 0.55, 0) + lean, cr, cr * 0.15, 8, cap, cap.lerp(stem, 0.4))
+	return st.commit()
+
+
+## A clump of reeds: tall thin blades (green to straw at the tips) and a few cattails. COLOR.a: sway weight.
+static func reeds(seed: = 81) -> ArrayMesh:
+	var rng: = RandomNumberGenerator.new()
+	rng.seed = seed
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var green: = Color(0.36, 0.56, 0.24)
+	var straw: = Color(0.72, 0.7, 0.38)
+	for k in rng.randi_range(14, 20):
+		var a: = rng.randf() * TAU
+		var d: = rng.randf_range(0.0, 0.35)
+		var base: = Vector3(cos(a) * d, 0.0, sin(a) * d)
+		var h: = rng.randf_range(1.0, 1.9)
+		var lean: = Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.1, 0.45) + Vector3(rng.randfn(), 0, rng.randfn()) * 0.06
+		var side: = Vector3(-sin(a), 0, cos(a)).rotated(Vector3.UP, rng.randf_range(-0.8, 0.8)) * rng.randf_range(0.025, 0.04)
+		var segs: = 3
+		for s in segs:
+			var t0: = float(s) / segs
+			var t1: = float(s + 1) / segs
+			var p0: = base + Vector3(0, h * t0, 0) + lean * t0 * t0 * h
+			var p1: = base + Vector3(0, h * t1, 0) + lean * t1 * t1 * h
+			var w0: = 1.0 - t0 * 0.85
+			var w1: = 1.0 - t1 * 0.85
+			var c0: = green.lerp(straw, t0 * t0)
+			var c1: = green.lerp(straw, t1 * t1)
+			c0.a = t0
+			c1.a = t1
+			var n: = side.cross(p1 - p0).normalized()
+			var pts: = [p0 - side * w0, p0 + side * w0, p1 + side * w1, p1 - side * w1]
+			var cols: = [c0, c0, c1, c1]
+			for idx in [0, 2, 1, 0, 3, 2]:
+				st.set_normal((n + Vector3.UP * 0.6).normalized())
+				st.set_color(cols[idx])
+				st.set_uv(Vector2(0, 0))
+				st.add_vertex(pts[idx])
+	var brown: = Color(0.42, 0.27, 0.16)
+	for k in rng.randi_range(2, 4):
+		var a: = rng.randf() * TAU
+		var base: = Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.05, 0.25)
+		var h: = rng.randf_range(1.3, 1.8)
+		var top: = base + Vector3(cos(a) * 0.15, h, sin(a) * 0.15)
+		var stalk: = Color(0.5, 0.58, 0.3, 0.0)
+		_prism(st, base, top, 0.012, 0.01, 4, stalk, stalk, true)
+		var head0: = top - Vector3(0, 0.32, 0)
+		var hc: = brown
+		hc.a = 0.85
+		_prism(st, head0, top - Vector3(0, 0.05, 0), 0.035, 0.035, 6, hc, hc)
+	return st.commit()
+
+
+## A fern: fronds (fir-spray inserts) arching out of the middle, lit as one round clump.
+static func fern(seed: = 91) -> ArrayMesh:
+	var rng: = RandomNumberGenerator.new()
+	rng.seed = seed
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c: = Vector3(0, 0.35, 0)
+	var r: = Vector3(0.9, 0.5, 0.9)
+	var n: = rng.randi_range(7, 9)
+	for k in n:
+		var a: = TAU * (k + rng.randf_range(-0.25, 0.25)) / n
+		var grow: = Vector3(cos(a), rng.randf_range(0.6, 1.1), sin(a)).normalized()
+		_leaf_insert(st, rng, Vector3(0, 0.02, 0), grow, rng.randf_range(0.9, 1.3), rng.randf_range(0.25, 0.4),
+			rng.randf_range(0.45, 0.7), 2, c, c, r, 0.0, 1.0)
+	var m: = st.commit()
+	m.custom_aabb = m.get_aabb().grow(0.3)
+	return m
+
+
+## Ruins (old stone): "column" (a broken column on its base, a fallen drum next to it), "arch" (two piers and an
+## arch of wedge stones), "wall" (courses of blocks, broken along the top).
+static func ruin(kind: String, seed: = 101) -> ArrayMesh:
+	var rng: = RandomNumberGenerator.new()
+	rng.seed = seed
+	var st: = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var white: = Color(1, 1, 1)
+	match kind:
+		"column":
+			_box(st, Vector3(0, 0.2, 0), Vector3(0.75, 0.2, 0.75), Basis(), white)
+			_box(st, Vector3(0, 0.5, 0), Vector3(0.6, 0.1, 0.6), Basis(), white)
+			var h: = rng.randf_range(2.2, 4.2)
+			var jag: = PackedFloat32Array()
+			for k in 10:
+				jag.append(rng.randf_range(-0.5, 0.0))
+			_prism(st, Vector3(0, 0.6, 0), Vector3(0, 0.6 + h, 0), 0.44, 0.4, 10, white, white, false, jag)
+			if rng.randf() < 0.7:
+				var a: = rng.randf() * TAU
+				var p: = Vector3(cos(a), 0.0, sin(a)) * 1.6
+				var dir: = Vector3(-sin(a), 0.0, cos(a))
+				_prism(st, p + Vector3(0, 0.4, 0) - dir * 0.5, p + Vector3(0, 0.4, 0) + dir * 0.5, 0.4, 0.4, 10, white, white)
+		"arch":
+			var span: = 1.6
+			var ph: = rng.randf_range(2.6, 3.2)
+			for sx in [-1.0, 1.0]:
+				_box(st, Vector3(sx * (span + 0.4), ph * 0.5, 0), Vector3(0.4, ph * 0.5, 0.45), Basis(), white)
+			var n: = 9
+			var rad: = span + 0.4
+			for k in n:
+				if k == n - 1 and rng.randf() < 0.4:
+					continue   # a missing stone
+				var a: = PI * (k + 0.5) / n
+				var p: = Vector3(-cos(a) * rad, ph + sin(a) * rad * 0.85, 0)
+				_box(st, p, Vector3(0.36, 0.22, 0.45), Basis(Vector3.BACK, a - PI * 0.5), white)
+		"wall":
+			var length: = rng.randf_range(4.0, 6.5)
+			var rows: = rng.randi_range(4, 6)
+			for row in rows:
+				var x: = -length * 0.5 + (0.3 if row % 2 == 1 else 0.0)
+				var keep: = 1.0 - float(row) / rows * 0.6
+				while x < length * 0.5:
+					var bl: = rng.randf_range(0.6, 1.1)
+					if rng.randf() < keep:
+						_box(st, Vector3(x + bl * 0.5, 0.21 + row * 0.42, rng.randf_range(-0.03, 0.03)),
+							Vector3(bl * 0.5 - 0.02, 0.2, 0.32), Basis(Vector3.UP, rng.randf_range(-0.04, 0.04)), white)
+					x += bl
+	return st.commit()
