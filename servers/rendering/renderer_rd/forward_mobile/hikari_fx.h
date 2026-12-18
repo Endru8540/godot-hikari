@@ -36,6 +36,7 @@
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_fx_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_sun_rays.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_motion_blur.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_path_trace.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_hiz.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_mobile/hikari_taa.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
@@ -44,6 +45,8 @@
 #define RB_SCOPE_HIKARI_FX SNAME("hikari_fx")
 #define RB_TEX_HIKARI_SURFACE SNAME("surface")
 #define RB_TEX_HIKARI_SURFACE_MSAA SNAME("surface_msaa")
+#define RB_TEX_HIKARI_ALBEDO SNAME("albedo")
+#define RB_TEX_HIKARI_ALBEDO_MSAA SNAME("albedo_msaa")
 #define RB_TEX_HIKARI_HIZ SNAME("hiz")
 #define RB_TEX_HIKARI_VELOCITY SNAME("velocity")
 
@@ -132,6 +135,41 @@ public:
 	// texture when p_source is null) and writes the internal texture. Needs NEED_DEPTH | NEED_VELOCITY.
 	static float motion_blur_shutter();
 	void motion_blur(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source, RID p_depth, RID p_velocity, const Projection &p_reprojection, const Vector2 &p_jitter);
+
+	// Path tracing (rendering/hikari/effects/path_tracing/*): software rays on the GPU through the screen (depth, Hi-Z),
+	// at 1/2..1/4 of the internal resolution, one ray per pixel and frame, accumulated over frames and denoised.
+	// Hybrid keeps the anime shading and adds bounced light and sky occlusion; pure lights everything from the paths
+	// (the sun from the shadow map). Writes into p_opaque_color before the transparent pass.
+	// Needs NEED_DEPTH | NEED_SURFACE | NEED_HIZ | NEED_VELOCITY and the albedo buffer (written with the surface).
+	enum PathTracingMode {
+		PATH_TRACING_OFF,
+		PATH_TRACING_HYBRID,
+		PATH_TRACING_PURE,
+	};
+	static int path_tracing_mode();
+	struct PathTraceInput {
+		RID depth;
+		RID opaque_color;
+		RID velocity;
+		RID scene_uniform_buffer; // RenderSceneDataRD UBO of this frame.
+		RID directional_light_buffer;
+		RID shadow_atlas;
+		RID character_shadow; // A depth texture; used when character_shadow_on.
+		bool character_shadow_on = false;
+		RID radiance; // Radiance octmap (2D, or 2D array when radiance_is_array).
+		bool radiance_is_array = false;
+		float radiance_lod = 0.0; // Roughest level (mip, or array layer).
+		uint32_t max_directional_lights = 8;
+		Projection reprojection; // Current clip to previous clip.
+		Vector3 sun_direction_view; // Toward the sun.
+		Color sun_color; // Color * energy, linear.
+		bool sun_shadows = true;
+		float sky_scale = 1.0; // Radiance map to color buffer units.
+		float luminance_multiplier = 1.0;
+	};
+	void path_trace(Ref<RenderSceneBuffersRD> p_render_buffers, const PathTraceInput &p_input);
+	RID get_albedo(Ref<RenderSceneBuffersRD> p_render_buffers) const;
+	RID get_albedo_msaa(Ref<RenderSceneBuffersRD> p_render_buffers) const;
 
 	// Draws the debug view (if any) over the render target.
 	void debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, const Projection &p_projection, float p_z_far);
@@ -247,6 +285,52 @@ private:
 	HikariFxDebugShaderRD debug_shader;
 	RID debug_shader_version;
 	PipelineCacheRD debug_pipeline;
+
+	// Path tracing.
+	class PTData : public RenderBufferCustomDataRD {
+		GDSOFTCLASS(PTData, RenderBufferCustomDataRD);
+
+	public:
+		uint32_t current = 0;
+		uint32_t frame = 0;
+		bool valid = false;
+		int mode = 0;
+		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override { valid = false; }
+		virtual void free_data() override {}
+	};
+
+	struct PTParams { // std140, matches Params in hikari_path_trace.glsl.
+		float reprojection[16];
+		float size[4];
+		float sun[4];
+		float sun_color[4];
+		float sky[4];
+		float trace[4];
+		float look[4];
+		float fade[4];
+	};
+
+	struct PTPushConstant {
+		float step;
+		float pad[3];
+	};
+
+	enum PTMode {
+		PT_MODE_TRACE,
+		PT_MODE_TEMPORAL,
+		PT_MODE_DENOISE,
+		PT_MODE_APPLY,
+		PT_MODE_MAX,
+	};
+
+	HikariPathTraceShaderRD pt_shader;
+	RID pt_shader_version;
+	PipelineCacheRD pt_pipelines[PT_MODE_MAX];
+	bool pt_initialized = false;
+	RID pt_params_buffer;
+	RID pt_shadow_sampler;
+	RID pt_linear_sampler;
+	void _pt_initialize(uint32_t p_max_directional_lights, bool p_radiance_is_array);
 
 	static uint32_t _hiz_level_count(const Size2i &p_internal_size);
 };

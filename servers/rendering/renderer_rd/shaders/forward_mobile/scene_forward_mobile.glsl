@@ -1128,6 +1128,8 @@ layout(location = 0) out vec4 frag_color;
 #ifdef MODE_HIKARI_SURFACE
 // Hikari FX surface buffer, in the Forward+ normal-roughness layout (see HikariFX).
 layout(location = 1) out vec4 hikari_surface_output;
+// Hikari FX albedo buffer (path tracing lights surfaces from it).
+layout(location = 2) out vec4 hikari_albedo_output;
 #endif
 #endif // MODE_MULTIPLE_RENDER_TARGETS
 
@@ -2797,6 +2799,12 @@ void main() {
 			hikari_roughness = 1.0 - hikari_roughness;
 		}
 		hikari_surface_output = vec4(normalize(vec3(normal)) * 0.5 + 0.5, hikari_roughness);
+		// Alpha 0 marks thin double-sided surfaces (grass, leaves, petals): light also passes through them.
+#if defined(DO_SIDE_CHECK)
+		hikari_albedo_output = vec4(clamp(vec3(albedo), vec3(0.0), vec3(1.0)), 0.0);
+#else
+		hikari_albedo_output = vec4(clamp(vec3(albedo), vec3(0.0), vec3(1.0)), 1.0);
+#endif
 	}
 #endif
 

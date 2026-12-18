@@ -78,6 +78,8 @@ const WORLD_STAGES := [
 	{"id": "world_diag_no_plants", "title": "W-2 разбор. …без деревьев, кустов и камней", "diagnostic": true},
 	{"id": "world_diag_no_shadows", "title": "W-2 разбор. …без теней солнца", "diagnostic": true},
 	{"id": "world_diag_plain_ground", "title": "W-2 разбор. …земля без текстур (цвет вершин)", "diagnostic": true},
+	{"id": "world_diag_pt_hybrid", "title": "W-2 разбор. …path tracing: гибрид (1/4 разрешения)", "diagnostic": true},
+	{"id": "world_diag_pt_pure", "title": "W-2 разбор. …path tracing: чистый (1/4 разрешения)", "diagnostic": true},
 	{"id": "world_diag_fly", "title": "W-2 разбор. Вид сверху (120 м), всё включено", "diagnostic": true},
 	{"id": "world_diag_fly_no_plants", "title": "W-2 разбор. Вид сверху без деревьев", "diagnostic": true},
 	{"id": "world_diag_fly_plain_ground", "title": "W-2 разбор. Вид сверху, земля без текстур", "diagnostic": true},
@@ -504,6 +506,7 @@ func _diag_reset() -> void:
 	_set_plants_visible(true)
 	sun.shadow_enabled = true
 	_set_plain_ground(false)
+	ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/mode", 0)
 
 
 func _set_plants_visible(p_visible: bool) -> void:
@@ -848,6 +851,14 @@ func _apply_stage(p_id: String) -> void:
 		"world_diag_plain_ground":
 			_diag_reset()
 			_set_plain_ground(true)
+		"world_diag_pt_hybrid":
+			_diag_reset()
+			ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/resolution_divisor", 4)
+			ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/mode", 1)
+		"world_diag_pt_pure":
+			_diag_reset()
+			ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/resolution_divisor", 4)
+			ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/mode", 2)
 		"world_diag_fly":
 			_diag_reset()
 			_set_player_active(false)
@@ -1552,6 +1563,21 @@ func _fill_settings() -> void:
 			func(): return ProjectSettings.get_setting("rendering/hikari/effects/sun_rays/intensity"), func(v): ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/intensity", v))
 	_settings_slider("Длина лучей", "Как далеко лучи тянутся по экрану от солнца.", 0.1, 1.0, 0.05,
 			func(): return ProjectSettings.get_setting("rendering/hikari/effects/sun_rays/length"), func(v): ProjectSettings.set_setting("rendering/hikari/effects/sun_rays/length", v))
+
+	_settings_section("Path tracing (трассировка путей)")
+	_settings_choice("Режим", "Программные лучи на GPU по экрану, в пониженном разрешении, 1 луч на пиксель за кадр с накоплением. Гибрид: аниме-освещение остаётся, добавляется отражённый свет и затенение неба. Чистый: весь свет от трассировки, солнце по карте теней (реалистичнее, не аниме). Вода не трассируется.", ["Выкл", "Гибрид", "Чистый"],
+			func(): return int(ProjectSettings.get_setting("rendering/hikari/effects/path_tracing/mode", 0)),
+			func(v): ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/mode", v))
+	_settings_choice("Разрешение лучей", "Доля разрешения экрана по каждой стороне. Меньше — быстрее и мягче.", ["1/2", "1/3", "1/4"],
+			func(): return clampi(int(ProjectSettings.get_setting("rendering/hikari/effects/path_tracing/resolution_divisor", 4)) - 2, 0, 2),
+			func(v): ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/resolution_divisor", v + 2))
+	_settings_choice("Шаги луча", "Сколько раз луч сверяется с глубиной сцены. Больше — точнее попадания, дороже.", ["8", "16", "24", "32"],
+			func(): return clampi(int(ProjectSettings.get_setting("rendering/hikari/effects/path_tracing/steps", 16)) / 8 - 1, 0, 3),
+			func(v): ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/steps", (v + 1) * 8))
+	_settings_slider("Отражённый свет (гибрид)", "Сила света, отражённого от соседних поверхностей.", 0.0, 3.0, 0.05,
+			func(): return ProjectSettings.get_setting("rendering/hikari/effects/path_tracing/bounce_strength", 1.0), func(v): ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/bounce_strength", v))
+	_settings_slider("Затенение неба (гибрид)", "Насколько места, откуда мало видно неба, темнее.", 0.0, 1.0, 0.05,
+			func(): return ProjectSettings.get_setting("rendering/hikari/effects/path_tracing/occlusion_strength", 0.6), func(v): ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/occlusion_strength", v))
 
 	if water_node and water_node.material:
 		var water := water_node.material

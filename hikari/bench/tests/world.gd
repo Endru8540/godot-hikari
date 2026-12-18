@@ -73,6 +73,14 @@ func _ready() -> void:
 	lakes.level = BenchWorld.WATER_LEVEL
 	add_child(lakes)
 	lakes.visible = OS.get_environment("WATER_HIDE") == ""
+	for kv in OS.get_environment("WORLD_SET").split(";", false):
+		var parts: PackedStringArray = kv.split("=")
+		ProjectSettings.set_setting(parts[0], str_to_var(parts[1]))
+	if OS.get_environment("WORLD_PT") != "":
+		ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/mode", int(OS.get_environment("WORLD_PT")))
+		if OS.get_environment("WORLD_PT_DIV") != "":
+			ProjectSettings.set_setting("rendering/hikari/effects/path_tracing/resolution_divisor", int(OS.get_environment("WORLD_PT_DIV")))
+		print("WORLD path tracing mode ", ProjectSettings.get_setting("rendering/hikari/effects/path_tracing/mode"))
 	if OS.get_environment("WATER_DEBUG") != "":
 		lakes.material.set_shader_parameter("debug_view", int(OS.get_environment("WATER_DEBUG")))
 	grass = BenchGrass.new()

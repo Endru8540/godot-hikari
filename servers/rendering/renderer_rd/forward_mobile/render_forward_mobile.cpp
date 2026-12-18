@@ -339,14 +339,23 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 				surface_resolve_id = textures.size();
 				textures.push_back(renderer->hikari_fx->get_surface(rb));
 			}
+			int albedo_id = textures.size();
+			textures.push_back(use_msaa ? renderer->hikari_fx->get_albedo_msaa(rb) : renderer->hikari_fx->get_albedo(rb));
+			int albedo_resolve_id = -1;
+			if (use_msaa) {
+				albedo_resolve_id = textures.size();
+				textures.push_back(renderer->hikari_fx->get_albedo(rb));
+			}
 
 			RD::FramebufferPass opaque_pass;
 			opaque_pass.color_attachments.push_back(0);
 			opaque_pass.color_attachments.push_back(surface_id);
+			opaque_pass.color_attachments.push_back(albedo_id);
 			opaque_pass.depth_attachment = 1;
 			if (use_msaa) {
 				opaque_pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
 				opaque_pass.resolve_attachments.push_back(surface_resolve_id);
+				opaque_pass.resolve_attachments.push_back(albedo_resolve_id);
 			}
 			passes.push_back(opaque_pass);
 
@@ -995,6 +1004,52 @@ void RenderForwardMobile::_hikari_fx_post_opaque(RenderDataRD *p_render_data, ui
 
 		RD::get_singleton()->draw_command_end_label();
 	}
+
+	if (HikariFX::path_tracing_mode() != HikariFX::PATH_TRACING_OFF && (p_needs & HikariFX::NEED_SURFACE) && (p_needs & HikariFX::NEED_HIZ) && rb->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY)) {
+		RENDER_TIMESTAMP("Hikari Path Tracing");
+		RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+		HikariFX::PathTraceInput input;
+		input.depth = p_depth;
+		input.opaque_color = p_opaque_color;
+		input.velocity = rb->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_VELOCITY);
+		input.scene_uniform_buffer = p_render_data->scene_data->get_uniform_buffer();
+		input.directional_light_buffer = light_storage->get_directional_light_buffer();
+		input.max_directional_lights = light_storage->get_max_directional_lights();
+		input.shadow_atlas = light_storage->directional_shadow_get_texture();
+		input.character_shadow_on = _hikari_character_shadow_active() && hikari_character_shadow.texture.is_valid();
+		input.character_shadow = input.character_shadow_on ? hikari_character_shadow.texture : RID();
+		input.radiance = hikari_fx_radiance;
+		input.radiance_is_array = is_using_radiance_octmap_array();
+		input.radiance_lod = float(MAX(get_roughness_layers() - 1, 0));
+		input.reprojection = _hikari_reprojection(p_render_data);
+		Vector3 sun_direction;
+		Color sun_color;
+		if (light_storage->hikari_get_sun(p_render_data->directional_light_count, sun_direction, sun_color)) {
+			input.sun_direction_view = sun_direction;
+			input.sun_color = sun_color;
+		} else {
+			input.sun_direction_view = Vector3(0, 1, 0);
+			input.sun_color = Color(0, 0, 0);
+			input.sun_shadows = false;
+		}
+		input.sky_scale = 2.0f; // REFLECTION_MULTIPLIER of the mobile scene shader.
+		input.luminance_multiplier = rb->get_luminance_multiplier();
+		hikari_fx->path_trace(rb, input);
+	}
+}
+
+Projection RenderForwardMobile::_hikari_reprojection(const RenderDataRD *p_render_data) const {
+	// Current clip (as rendered) to the previous clip, both with the same depth correction as rendering.
+	const RenderSceneDataRD *sd = p_render_data->scene_data;
+	Projection correction;
+	correction.set_depth_correction(true);
+	const Projection current_view_projection = correction * sd->cam_projection * Projection(sd->cam_transform.affine_inverse());
+	Transform3D previous_camera = sd->prev_cam_transform;
+	if (hikari_origin_shift_frame == RSG::rasterizer->get_frame_number()) {
+		previous_camera.origin -= hikari_origin_shift;
+	}
+	const Projection previous_view_projection = correction * sd->prev_cam_projection * Projection(previous_camera.affine_inverse());
+	return previous_view_projection * current_view_projection.inverse();
 }
 
 void RenderForwardMobile::_hikari_update_light_bins(const RenderDataRD *p_render_data, const Size2i &p_screen_size) {
@@ -1470,6 +1525,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 	// setup environment
 	RID radiance_texture;
+	hikari_fx_radiance = RID();
 	bool draw_sky = false;
 	bool draw_sky_fog_only = false;
 	// We invert luminance_multiplier for sky so that we can combine it with exposure value.
@@ -1545,6 +1601,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			if (sky_rid.is_valid()) {
 				sky.update_radiance_buffers(rb, p_render_data->environment, p_render_data->scene_data->cam_transform.origin, time, sky_luminance_multiplier, sky_brightness_multiplier);
 				radiance_texture = sky.sky_get_radiance_texture_rd(sky_rid);
+				hikari_fx_radiance = radiance_texture;
 			} else {
 				// do not try to draw sky if invalid
 				draw_sky = false;
@@ -3978,16 +4035,31 @@ static RD::FramebufferFormatID _get_hikari_surface_framebuffer_format_for_pipeli
 		attachments.push_back(attachment);
 	}
 
+	// Albedo, as the surface buffer (see get_color_fbs()).
+	attachment.samples = p_samples;
+	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, false) | (multisampling ? RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false) : 0);
+	const int32_t albedo = attachments.size();
+	attachments.push_back(attachment);
+	int32_t albedo_resolve = -1;
+	if (multisampling) {
+		attachment.samples = RD::TEXTURE_SAMPLES_1;
+		attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(true, false, false);
+		albedo_resolve = attachments.size();
+		attachments.push_back(attachment);
+	}
+
 	thread_local Vector<RD::FramebufferPass> passes;
 	passes.clear();
 
 	RD::FramebufferPass opaque_pass;
 	opaque_pass.color_attachments.push_back(0);
 	opaque_pass.color_attachments.push_back(surface);
+	opaque_pass.color_attachments.push_back(albedo);
 	opaque_pass.depth_attachment = 1;
 	if (multisampling) {
 		opaque_pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
 		opaque_pass.resolve_attachments.push_back(surface_resolve);
+		opaque_pass.resolve_attachments.push_back(albedo_resolve);
 	}
 	passes.push_back(opaque_pass);
 

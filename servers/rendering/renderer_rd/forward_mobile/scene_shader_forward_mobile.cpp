@@ -404,7 +404,8 @@ void SceneShaderForwardMobile::ShaderData::_create_pipeline(PipelineKey p_pipeli
 		} else if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE) {
 			// Alpha-tested (opaque list) surfaces: the color blends as usual, the surface buffer is replaced.
 			blend_state = blend_state_blend;
-			blend_state.attachments.push_back(RD::PipelineColorBlendState::Attachment());
+			blend_state.attachments.push_back(RD::PipelineColorBlendState::Attachment()); // Surface.
+			blend_state.attachments.push_back(RD::PipelineColorBlendState::Attachment()); // Albedo.
 			if (depth_draw == DEPTH_DRAW_OPAQUE && !uses_alpha_clip) {
 				depth_stencil_state.enable_depth_write = false;
 			}
@@ -424,7 +425,7 @@ void SceneShaderForwardMobile::ShaderData::_create_pipeline(PipelineKey p_pipeli
 		}
 	} else {
 		if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_HIKARI_SURFACE || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_HIKARI_SURFACE) {
-			blend_state = RD::PipelineColorBlendState::create_disabled(2);
+			blend_state = RD::PipelineColorBlendState::create_disabled(3); // Color, surface, albedo.
 		} else if (p_pipeline_key.version == SHADER_VERSION_COLOR_PASS || p_pipeline_key.version == SHADER_VERSION_COLOR_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS || p_pipeline_key.version == SHADER_VERSION_LIGHTMAP_COLOR_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS) {
 			blend_state = blend_state_opaque;
 		} else if (p_pipeline_key.version == SHADER_VERSION_SHADOW_PASS || p_pipeline_key.version == SHADER_VERSION_SHADOW_PASS_MULTIVIEW || p_pipeline_key.version == SHADER_VERSION_SHADOW_PASS_DP) {

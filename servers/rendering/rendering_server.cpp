@@ -3842,6 +3842,15 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/ao/quality.mobile", PROPERTY_HINT_ENUM, "Low (1 slice),Medium (2 slices),High (3 slices)"), 0);
 	GLOBAL_DEF("rendering/hikari/effects/ao/exclude_dynamic", true);
 	GLOBAL_DEF("rendering/hikari/effects/sun_rays/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/path_tracing/mode", PROPERTY_HINT_ENUM, "Off,Hybrid (anime shading + traced bounce light and occlusion),Pure (all light traced)"), 0);
+	// No .mobile overrides: the game changes these at runtime (an override would hide the change).
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/path_tracing/resolution_divisor", PROPERTY_HINT_RANGE, "1,8,1"), 4);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/hikari/effects/path_tracing/steps", PROPERTY_HINT_RANGE, "4,64,1"), 16);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/path_tracing/bounce_strength", PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/path_tracing/occlusion_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.6);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/path_tracing/max_ray_length", PROPERTY_HINT_RANGE, "1,200,0.1,suffix:m"), 30.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/path_tracing/pure_fade_start", PROPERTY_HINT_RANGE, "1,2000,1,suffix:m"), 150.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/effects/path_tracing/pure_fade_end", PROPERTY_HINT_RANGE, "1,2000,1,suffix:m"), 400.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/post/vignette", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.15);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/post/grain", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/hikari/post/chromatic_aberration", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);

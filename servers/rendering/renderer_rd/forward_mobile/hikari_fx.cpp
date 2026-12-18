@@ -113,6 +113,15 @@ HikariFX::~HikariFX() {
 	taa_shader.version_free(taa_shader_version);
 	debug_pipeline.clear();
 	debug_shader.version_free(debug_shader_version);
+	if (pt_initialized) {
+		for (int i = 0; i < PT_MODE_MAX; i++) {
+			pt_pipelines[i].clear();
+		}
+		pt_shader.version_free(pt_shader_version);
+		RD::get_singleton()->free_rid(pt_params_buffer);
+		RD::get_singleton()->free_rid(pt_shadow_sampler);
+		RD::get_singleton()->free_rid(pt_linear_sampler);
+	}
 	// The compute pipeline is freed with its shader.
 	hiz_shader.version_free(hiz_shader_version);
 }
@@ -121,6 +130,10 @@ uint32_t HikariFX::get_needs() {
 	uint32_t needs = 0;
 
 	if (GLOBAL_GET_CACHED(bool, "rendering/hikari/effects/force_buffers")) {
+		needs |= NEED_DEPTH | NEED_SURFACE | NEED_HIZ | NEED_VELOCITY;
+	}
+
+	if (path_tracing_mode() != PATH_TRACING_OFF) {
 		needs |= NEED_DEPTH | NEED_SURFACE | NEED_HIZ | NEED_VELOCITY;
 	}
 
@@ -153,6 +166,15 @@ void HikariFX::ensure_surface(Ref<RenderSceneBuffersRD> p_render_buffers) {
 		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE, get_surface_format(), RenderSceneBuffersRD::get_color_usage_bits(p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED, false, false));
 	}
 
+	// The albedo buffer is written with the surface buffer (path tracing reads it).
+	if (!p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO)) {
+		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO, get_surface_format(), RenderSceneBuffersRD::get_color_usage_bits(p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED, false, false));
+	}
+	if (p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO_MSAA)) {
+		const uint32_t usage = RenderSceneBuffersRD::get_color_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false);
+		p_render_buffers->create_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO_MSAA, get_surface_format(), usage, p_render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
+	}
+
 	if (p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA)) {
 		// Like the color buffer: only a render pass attachment, resolved inside the pass (when transient MSAA applies).
 		const uint32_t usage = RenderSceneBuffersRD::get_color_usage_bits(false, true, false) | RenderSceneBuffersRD::get_msaa_transient_usage_bit(false, false);
@@ -172,6 +194,20 @@ RID HikariFX::get_surface_msaa(Ref<RenderSceneBuffersRD> p_render_buffers) const
 		return RID();
 	}
 	return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_SURFACE_MSAA);
+}
+
+RID HikariFX::get_albedo(Ref<RenderSceneBuffersRD> p_render_buffers) const {
+	if (p_render_buffers.is_null() || !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO)) {
+		return RID();
+	}
+	return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO);
+}
+
+RID HikariFX::get_albedo_msaa(Ref<RenderSceneBuffersRD> p_render_buffers) const {
+	if (p_render_buffers.is_null() || !p_render_buffers->has_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO_MSAA)) {
+		return RID();
+	}
+	return p_render_buffers->get_texture(RB_SCOPE_HIKARI_FX, RB_TEX_HIKARI_ALBEDO_MSAA);
 }
 
 uint32_t HikariFX::_hiz_level_count(const Size2i &p_internal_size) {
@@ -575,4 +611,219 @@ void HikariFX::debug_draw(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_dept
 	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
 	RD::get_singleton()->draw_list_end();
 	RD::get_singleton()->draw_command_end_label();
+}
+
+int HikariFX::path_tracing_mode() {
+	return CLAMP(GLOBAL_GET_CACHED(int, "rendering/hikari/effects/path_tracing/mode"), 0, 2);
+}
+
+void HikariFX::_pt_initialize(uint32_t p_max_directional_lights, bool p_radiance_is_array) {
+	Vector<String> pt_modes;
+	pt_modes.push_back("\n#define MODE_TRACE\n");
+	pt_modes.push_back("\n#define MODE_TEMPORAL\n");
+	pt_modes.push_back("\n#define MODE_DENOISE\n");
+	pt_modes.push_back("\n#define MODE_APPLY\n");
+	String defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(p_max_directional_lights) + "\n";
+	if (p_radiance_is_array) {
+		defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
+	// The scene data block is a persistent dynamic buffer (a new offset per upload), as in the scene shaders.
+	Vector<uint64_t> dynamic_buffers;
+	dynamic_buffers.push_back(ShaderRD::DynamicBuffer::encode(0, 0));
+	pt_shader.initialize(pt_modes, defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+	pt_shader_version = pt_shader.version_create();
+
+	// Apply: color = src + dst * src_alpha (hybrid: bounce light added, color times sky occlusion; pure: replaced,
+	// fading back to the shaded color far away). Alpha kept.
+	RD::PipelineColorBlendState apply = RD::PipelineColorBlendState::create_blend();
+	apply.attachments.write[0].src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+	apply.attachments.write[0].dst_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+	apply.attachments.write[0].color_blend_op = RD::BLEND_OP_ADD;
+	apply.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+	apply.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+	apply.attachments.write[0].alpha_blend_op = RD::BLEND_OP_ADD;
+	for (int i = 0; i < PT_MODE_MAX; i++) {
+		pt_pipelines[i].setup(pt_shader.version_get_shader(pt_shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), i == PT_MODE_APPLY ? apply : RD::PipelineColorBlendState::create_disabled(), 0);
+	}
+
+	pt_params_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(PTParams));
+
+	RD::SamplerState shadow;
+	shadow.mag_filter = RD::SAMPLER_FILTER_LINEAR;
+	shadow.min_filter = RD::SAMPLER_FILTER_LINEAR;
+	shadow.enable_compare = true;
+	shadow.compare_op = RD::COMPARE_OP_GREATER;
+	pt_shadow_sampler = RD::get_singleton()->sampler_create(shadow);
+
+	RD::SamplerState linear;
+	linear.mag_filter = RD::SAMPLER_FILTER_LINEAR;
+	linear.min_filter = RD::SAMPLER_FILTER_LINEAR;
+	linear.mip_filter = RD::SAMPLER_FILTER_LINEAR;
+	linear.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	linear.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	linear.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	pt_linear_sampler = RD::get_singleton()->sampler_create(linear);
+
+	pt_initialized = true;
+}
+
+void HikariFX::path_trace(Ref<RenderSceneBuffersRD> p_render_buffers, const PathTraceInput &p_input) {
+	ERR_FAIL_COND(p_render_buffers.is_null() || p_input.depth.is_null() || p_input.opaque_color.is_null() || p_input.velocity.is_null());
+	RID surface = get_surface(p_render_buffers);
+	RID albedo = get_albedo(p_render_buffers);
+	RID hiz = get_hiz(p_render_buffers);
+	ERR_FAIL_COND(surface.is_null() || albedo.is_null() || hiz.is_null());
+	const int mode = path_tracing_mode();
+	if (mode == PATH_TRACING_OFF) {
+		return;
+	}
+	if (!pt_initialized) {
+		_pt_initialize(p_input.max_directional_lights, p_input.radiance_is_array);
+	}
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+
+	static const StringName data_name = SNAME("hikari_path_trace");
+	Ref<PTData> data;
+	if (p_render_buffers->has_custom_data(data_name)) {
+		data = p_render_buffers->get_custom_data(data_name);
+	} else {
+		data.instantiate();
+		p_render_buffers->set_custom_data(data_name, data);
+	}
+
+	const Size2i full_size = p_render_buffers->get_internal_size();
+	const int divisor = CLAMP(GLOBAL_GET_CACHED(int, "rendering/hikari/effects/path_tracing/resolution_divisor"), 1, 8);
+	const Size2i trace_size(MAX(1, (full_size.x + divisor - 1) / divisor), MAX(1, (full_size.y + divisor - 1) / divisor));
+
+	// Trace target, two history textures (in turn) and a scratch texture for the denoiser.
+	// Own scope, so a new resolution divisor can drop them all at once.
+	static const StringName scope = SNAME("hikari_pt");
+	const StringName names[4] = { SNAME("pt_trace"), SNAME("pt_history_0"), SNAME("pt_history_1"), SNAME("pt_denoise") };
+	if (p_render_buffers->has_texture(scope, names[0]) && p_render_buffers->get_texture_slice_size(scope, names[0], 0) != trace_size) {
+		p_render_buffers->clear_context(scope);
+	}
+	for (const StringName &name : names) {
+		if (!p_render_buffers->has_texture(scope, name)) {
+			p_render_buffers->create_texture(scope, name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, trace_size);
+			data->valid = false;
+		}
+	}
+	if (data->mode != mode) {
+		data->valid = false; // Hybrid and pure keep different light in the history.
+		data->mode = mode;
+	}
+	RID trace = p_render_buffers->get_texture(scope, names[0]);
+	RID history = p_render_buffers->get_texture(scope, names[1 + data->current]);
+	RID accumulated = p_render_buffers->get_texture(scope, names[2 - data->current]);
+	RID scratch = p_render_buffers->get_texture(scope, names[3]);
+
+	PTParams params = {};
+	RendererRD::MaterialStorage::store_camera(p_input.reprojection, params.reprojection);
+	params.size[0] = full_size.x;
+	params.size[1] = full_size.y;
+	params.size[2] = trace_size.x;
+	params.size[3] = trace_size.y;
+	const Vector3 sun = p_input.sun_direction_view.normalized();
+	params.sun[0] = sun.x;
+	params.sun[1] = sun.y;
+	params.sun[2] = sun.z;
+	params.sun[3] = p_input.sun_shadows ? 1.0f : 0.0f;
+	const float inv_luminance = 1.0f / MAX(p_input.luminance_multiplier, 1e-4f);
+	params.sun_color[0] = p_input.sun_color.r * inv_luminance;
+	params.sun_color[1] = p_input.sun_color.g * inv_luminance;
+	params.sun_color[2] = p_input.sun_color.b * inv_luminance;
+	params.sky[0] = p_input.radiance_lod;
+	params.sky[1] = p_input.sky_scale * inv_luminance;
+	params.trace[0] = float(data->frame);
+	params.trace[1] = float(CLAMP(GLOBAL_GET_CACHED(int, "rendering/hikari/effects/path_tracing/steps"), 4, 64));
+	params.trace[2] = data->valid ? 1.0f : 0.0f;
+	params.trace[3] = float(get_hiz_levels(p_render_buffers));
+	params.look[0] = float(mode);
+	params.look[1] = GLOBAL_GET_CACHED(float, "rendering/hikari/effects/path_tracing/bounce_strength");
+	params.look[2] = GLOBAL_GET_CACHED(float, "rendering/hikari/effects/path_tracing/occlusion_strength");
+	params.look[3] = GLOBAL_GET_CACHED(float, "rendering/hikari/effects/path_tracing/max_ray_length");
+	params.fade[0] = GLOBAL_GET_CACHED(float, "rendering/hikari/effects/path_tracing/pure_fade_start");
+	params.fade[1] = MAX(params.fade[0] + 1.0f, GLOBAL_GET_CACHED(float, "rendering/hikari/effects/path_tracing/pure_fade_end"));
+	params.fade[2] = p_input.character_shadow_on ? 1.0f : 0.0f;
+	RD::get_singleton()->buffer_update(pt_params_buffer, 0, sizeof(PTParams), &params);
+
+	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID nearest_mip = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID radiance = p_input.radiance;
+	if (radiance.is_null()) {
+		radiance = texture_storage->texture_rd_get_default(p_input.radiance_is_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+	RID shadow_atlas = p_input.shadow_atlas;
+	RID character_shadow = p_input.character_shadow.is_valid() ? p_input.character_shadow : shadow_atlas;
+	if (shadow_atlas.is_null()) {
+		// No directional shadows: any depth-capable texture works, the shader does not read it then.
+		params.sun[3] = 0.0f;
+		RD::get_singleton()->buffer_update(pt_params_buffer, 0, sizeof(PTParams), &params);
+		shadow_atlas = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
+		character_shadow = shadow_atlas;
+	}
+	if (character_shadow.is_null()) {
+		character_shadow = shadow_atlas;
+	}
+
+	struct Pass {
+		PTMode mode;
+		RID history;
+		RID source;
+		RID target;
+		float step;
+	};
+	// Trace -> temporal (history -> accumulated) -> denoise twice (accumulated -> scratch -> trace) -> apply.
+	// The accumulated texture stays untouched for the next frame's history.
+	const Pass passes[5] = {
+		{ PT_MODE_TRACE, history, trace, trace, 0.0f },
+		{ PT_MODE_TEMPORAL, history, trace, accumulated, 0.0f },
+		{ PT_MODE_DENOISE, history, accumulated, scratch, 1.0f },
+		{ PT_MODE_DENOISE, history, scratch, trace, 2.0f },
+		{ PT_MODE_APPLY, history, trace, p_input.opaque_color, 0.0f },
+	};
+
+	RD::get_singleton()->draw_command_begin_label("Hikari Path Tracing");
+	for (const Pass &pass : passes) {
+		RID shader = pt_shader.version_get_shader(pt_shader_version, pass.mode);
+		RID fb = FramebufferCacheRD::get_singleton()->get_cache(pass.target);
+		// The trace pass writes the trace texture and reads nothing of it: bind the history there instead.
+		RID source = pass.mode == PT_MODE_TRACE ? history : pass.source;
+		RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC, 0, p_input.scene_uniform_buffer); // Persistent, per-frame offset.
+		RD::Uniform u_lights(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_input.directional_light_buffer);
+		RD::Uniform u_params(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, pt_params_buffer);
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest, p_input.depth }));
+		RD::Uniform u_surface(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ nearest, surface }));
+		RD::Uniform u_albedo(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ nearest, albedo }));
+		// The apply pass draws into the opaque color, so it cannot read it: give it the albedo (unused there).
+		RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>({ linear, pass.mode == PT_MODE_APPLY ? albedo : p_input.opaque_color }));
+		RD::Uniform u_hiz(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ nearest_mip, hiz }));
+		RD::Uniform u_velocity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, Vector<RID>({ nearest, p_input.velocity }));
+		RD::Uniform u_atlas(RD::UNIFORM_TYPE_TEXTURE, 9, shadow_atlas);
+		RD::Uniform u_shadow_sampler(RD::UNIFORM_TYPE_SAMPLER, 10, pt_shadow_sampler);
+		RD::Uniform u_radiance(RD::UNIFORM_TYPE_TEXTURE, 11, radiance);
+		RD::Uniform u_linear(RD::UNIFORM_TYPE_SAMPLER, 12, pt_linear_sampler);
+		RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 13, Vector<RID>({ linear, pass.history }));
+		RD::Uniform u_trace(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 14, Vector<RID>({ nearest, pass.mode == PT_MODE_TRACE ? scratch : source }));
+		RD::Uniform u_character(RD::UNIFORM_TYPE_TEXTURE, 15, character_shadow);
+
+		PTPushConstant push_constant = {};
+		push_constant.step = pass.step;
+
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, pass.mode == PT_MODE_APPLY ? RD::DRAW_DEFAULT_ALL : RD::DRAW_IGNORE_COLOR_ALL);
+		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, pt_pipelines[pass.mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(fb), false, RD::get_singleton()->draw_list_get_current_pass()));
+		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_lights, u_params, u_depth, u_surface, u_albedo, u_color, u_hiz, u_velocity, u_atlas, u_shadow_sampler, u_radiance, u_linear, u_history, u_trace, u_character), 0);
+		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(PTPushConstant));
+		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+		RD::get_singleton()->draw_list_end();
+	}
+	RD::get_singleton()->draw_command_end_label();
+
+	data->current = 1 - data->current;
+	data->valid = true;
+	data->frame++;
 }

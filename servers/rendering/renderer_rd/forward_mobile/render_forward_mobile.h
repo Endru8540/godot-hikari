@@ -100,6 +100,8 @@ private:
 	HikariFX *hikari_fx = nullptr;
 	bool hikari_fx_mark_dynamic = false; // Set INSTANCE_DATA_FLAGS_DYNAMIC on moving objects this frame.
 	RID hikari_fx_motion_depth; // Depth texture bound for the motion vector pass.
+	RID hikari_fx_radiance; // Sky radiance of the frame being rendered (path tracing reads it).
+	Projection _hikari_reprojection(const RenderDataRD *p_render_data) const;
 	// Needs (HikariFX::Need) of this frame, or 0 when the effects do not run for it (reflection probes, multiview,
 	// canvas background, plain Mobile).
 	uint32_t _hikari_fx_get_needs(const RenderDataRD *p_render_data, bool p_is_reflection_probe) const;
